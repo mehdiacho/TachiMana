@@ -18,6 +18,8 @@ import { useSetSettings, useSettings } from "../api/queries";
 import { useUi, type Screen } from "../store/ui";
 import s from "./Shell.module.css";
 import { ActivityBar, Toasts } from "./Activity";
+import { CommandPalette } from "./CommandPalette";
+import { EcosystemPill } from "./EcosystemPill";
 import { UpdateBanner } from "./UpdateBanner";
 import { ProfileSwitcher } from "../screens/Profiles/Profiles";
 
@@ -37,6 +39,7 @@ function TitleBar() {
         <span data-tauri-drag-region>TachiMana</span>
       </div>
       <ProfileSwitcher />
+      <EcosystemPill />
       <button type="button" className={s.winBtn} aria-label="Minimise" onClick={() => void win()?.minimize()}>
         <Minus size={15} />
       </button>
@@ -228,6 +231,7 @@ export function Shell({ children }: { children: (cls: WidthClass) => ReactNode }
           <main className={s.content}>{children(cls)}</main>
         </div>
         <Toasts />
+        <CommandPalette />
       </div>
     </div>
   );

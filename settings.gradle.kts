@@ -25,8 +25,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "TachiMana"
 
-// Desktop app
-include(":desktop")
+// Legacy Compose Desktop app retired in Phase 4 (replaced by Rust + Tauri 2 in app/).
 
 // Reused Yokai engine modules (JVM-only KMP)
 include(":engine:source-api")
