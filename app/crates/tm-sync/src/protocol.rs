@@ -71,6 +71,8 @@ pub const CAPABILITIES: &[&str] = &[
     "changes/1",
     "roles/1",
     "relay-storage/1",
+    "queue/2",
+    "download-worker/1",
 ];
 
 /// What a device with no `/hello` is taken to implement: the apps released before it existed.

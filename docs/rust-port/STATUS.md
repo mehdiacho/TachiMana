@@ -1,8 +1,14 @@
 # Rust port status
-Updated: 2026-12-15 (Phase 2: `relay-storage/1` encrypted NAS journal carrier + golden vectors)
-Current phase: Master Blueprint Phase 2 (`feat/phase2-relay-and-hygiene`) — Phase 1 merged (`#52`).
+Updated: 2026-12-15 (Phase 3: `tm-router` distributed download router (`queue/2`, `download-worker/1`), NAS pending outbox, WoL, and Tray-Resident Rust Core)
+Current phase: Master Blueprint Phase 3 (`feat/phase3-download-router-tray`) — Phase 2 merged (`#53`).
 
-Phase 2 (2026-12-15, `feat/phase2-relay-and-hygiene`):
+Phase 3 (2026-12-15, `feat/phase3-download-router-tray`):
+- `tm-router`: new crate implementing two-tier download routing (`OffloadFirst` / `Balanced` / `AlwaysLocal` + ordered custom rules with batch size, network, battery %, thermal >= 40°C gate, charging wattage with `is_charging` fallback), `PendingOutbox` (`.tachimana/queue/pending.jsonl` over `tm_remote::Backend`), `SharedQueue` (dynamic reprioritization + chapter-by-chapter streaming `ChapterCompletion`), and Wake-on-LAN (`wol`).
+- `docs/protocol/vectors/queue-2/routing-rules.json`: 8 shared golden routing vectors verified by both Rust (`tm-router`) and Kotlin (`DownloadRouter`).
+- `src-tauri::tray`: Tray-Resident Rust Core (`tauri` `tray-icon`): closing the main window destroys the WebView (0 MB UI RAM) while keeping the Rust core alive in the system tray (*Open TachiMana*, *Sync Now*, *Quit Completely*); clicking the tray icon recreates the WebView window cleanly.
+- Advertised `queue/2` and `download-worker/1` in `tm-sync::protocol::CAPABILITIES`.
+
+Phase 2 (2026-12-15, merged in `#53`):
 - `docs/protocol/capabilities/relay-storage-1.md` & `docs/protocol/vectors/relay-storage-1/`: locked `TMS1` binary envelope (`SHA-256("tachimana-relay-storage-v1:" + linkKey)` + AES-256-GCM with AAD `<profileId>/<deviceId>`) and shared golden vectors verified in both Rust and Kotlin.
 - `tm-sync::relay`: `derive_key`, `seal_segment`, `unseal_segment`, `push_pending`, `pull_from_peer` over any `tm_remote::Backend` (`LocalMount` or `WebDav`), respecting `roles/1` (`Mode::Both` / `ILead` / `TheyLead`); advertised `"relay-storage/1"` in `protocol::CAPABILITIES`.
 - Verified: `tm-sync` 40/40 tests passing (25 unit + 10 lan + 1 phone_queue + 4 relay) and `clippy -D warnings` clean.
