@@ -21,6 +21,15 @@ const PROPFIND_BODY: &str = r#"<?xml version="1.0" encoding="utf-8" ?>
   <D:prop><D:resourcetype/><D:getcontentlength/></D:prop>
 </D:propfind>"#;
 
+/// Result of an HTTP `Range` request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RangeResponse {
+    /// Server honored `Range` (`206 Partial Content`) with the requested slice.
+    Partial(Vec<u8>),
+    /// Server ignored `Range` and sent the entire file (`200 OK`).
+    Full(Vec<u8>),
+}
+
 /// One child of a listed folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteEntry {
@@ -255,6 +264,69 @@ impl WebDav {
         }
         out.flush().await.map_err(io)?;
         Ok(read)
+    }
+
+    /// Fast reachability probe with a tight timeout (used for 500–800 ms LAN checks).
+    pub async fn probe(&self, timeout: Duration) -> bool {
+        let req = self.propfind(self.base.clone(), "0").timeout(timeout);
+        match req.send().await {
+            Ok(r) => r.status().is_success(),
+            Err(_) => false,
+        }
+    }
+
+    /// Fetch an inclusive byte range `[start, end_inclusive]` via HTTP `Range`.
+    /// Returns `Partial` on `206 Partial Content` or `Full` if the server returned `200 OK`
+    /// (ignoring `Range`). Fails cleanly if the response exceeds `max_bytes` or drops mid-body.
+    pub async fn get_range(
+        &self,
+        segments: &[String],
+        start: u64,
+        end_inclusive: u64,
+        max_bytes: u64,
+    ) -> Result<RangeResponse> {
+        if end_inclusive < start {
+            return Err(Error::Config(format!(
+                "Invalid byte range {start}-{end_inclusive}"
+            )));
+        }
+        let mut r = self
+            .req(Method::GET, self.url_for(segments)?)
+            .header(
+                reqwest::header::RANGE,
+                format!("bytes={start}-{end_inclusive}"),
+            )
+            .send()
+            .await?;
+        let code = r.status();
+        if code != StatusCode::PARTIAL_CONTENT && code != StatusCode::OK {
+            return Err(Error::Server(format!(
+                "GET Range {} -> {code}",
+                segments.join("/")
+            )));
+        }
+        let expected_len = r.content_length();
+        let mut buf = Vec::new();
+        while let Some(chunk) = r.chunk().await? {
+            if (buf.len() as u64).saturating_add(chunk.len() as u64) > max_bytes {
+                return Err(Error::Server("Range response exceeded size limit".into()));
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        if let Some(exp) = expected_len {
+            if (buf.len() as u64) != exp {
+                return Err(Error::Server(format!(
+                    "Truncated range response for {}: got {} of {exp} bytes",
+                    segments.join("/"),
+                    buf.len()
+                )));
+            }
+        }
+        if code == StatusCode::PARTIAL_CONTENT {
+            Ok(RangeResponse::Partial(buf))
+        } else {
+            Ok(RangeResponse::Full(buf))
+        }
     }
 
     /// Delete a file or folder. Already gone is fine.

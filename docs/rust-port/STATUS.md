@@ -1,6 +1,14 @@
 # Rust port status
-Updated: 2026-11-14 by Claude (settings pages with search, NSFW sources switch and per-source mark)
-Current phase: P0–P9 merged; 0.1.0 released (mehdiacho/tachimana-releases). 0.1.2 released (restore progress). Now: UI states everywhere and an in-place updater (feat/ui-states), then 0.1.3. The Kotlin app stays until Mehdi has tried the Windows installer
+Updated: 2026-12-15 (Phase 1: Storage & Zero-Wait Reading — `LocalMount`, `DualBackend`, HTTP `Range` CBZ streaming, sliding-window prefetcher, Idle TTL Decay & pinning)
+Current phase: Master Blueprint Phase 1 (`feat/phase1-storage-zero-wait`) — P0–P9 merged; Master Blueprint locked at `docs/plan/master-blueprint.md`.
+
+Phase 1 (2026-12-15, `feat/phase1-storage-zero-wait`):
+- `tm-remote::backend`: `LocalMount` (mounted SMB folder backend with path-traversal guards and atomic writes), `SingleBackend`, `DualBackend` (700 ms LAN probe → Remote/Tailscale failover), and `EndpointMode` (`Lan` / `Remote` / `Offline` with 10 / 2 / 0 prefetch depth).
+- `tm-remote::stream`: `RemoteCbzStream` — parses ZIP EOCD + Central Directory from a 64 KB HTTP `Range` tail read and streams individual pages (STORED + DEFLATE) without downloading the full `.cbz`, with transparent fallback when a server ignores `Range`.
+- `tm-remote::prefetch`: `Prefetcher` — sliding-window background warmer (10 chapters on LAN, 2 on Remote) with immediate generation-based preemption on chapter jump.
+- `tm-remote::mirror`: Idle TTL Decay (`evict_idle_ttl`, default 3 days) verifying canonical NAS copy before eviction, plus series/chapter pinning (`pin_series`, `pin_chapter`, `pin_next_n`, `touch_series`) persisted in `mirror_meta.json`.
+- `tm-core::settings` & `src-tauri::nas`: added `remoteStorageLocalPath`, `remoteStorageFallback*`, and `remoteStorageIdleTtlDays`; wired `Backend` (`LocalMount` + `DualBackend`) and zero-copy `LocalMount` reads in `fetch_chapter`.
+- Layer 3 chaos tests (`tm-remote/tests/chaos.rs`): 7/7 passing (Range stream without full GET, Range rejection fallback, mid-stream NAS drop, LAN→Tailscale failover, LocalMount traversal guard, Idle TTL + pins + NAS verification, prefetcher preemption).
 
 Done:
 - P0 baseline (PR #3): `docs/rust-port/baseline.md` (Linux numbers, self-test run) and scripts in

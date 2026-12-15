@@ -30,6 +30,15 @@ pub mod keys {
     pub const REMOTE_PASSWORD: &str = "remoteStoragePassword";
     pub const REMOTE_CACHE_MB: &str = "remoteStorageCacheMb";
     pub const REMOTE_REDOWNLOAD: &str = "remoteStorageRedownloadFromRemote";
+    /// Phase 1: direct mounted SMB/NAS folder path (LocalMount primary backend on PC).
+    pub const REMOTE_LOCAL_PATH: &str = "remoteStorageLocalPath";
+    /// Phase 1: fallback Remote/Tailscale WebDAV endpoint when LAN is unreachable.
+    pub const REMOTE_FALLBACK_HOST: &str = "remoteStorageFallbackHost";
+    pub const REMOTE_FALLBACK_PORT: &str = "remoteStorageFallbackPort";
+    pub const REMOTE_FALLBACK_USE_HTTPS: &str = "remoteStorageFallbackUseHttps";
+    pub const REMOTE_FALLBACK_FOLDER: &str = "remoteStorageFallbackFolder";
+    /// Phase 1: Idle TTL Decay window in days before unpinned, NAS-verified cache copies expire.
+    pub const REMOTE_IDLE_TTL_DAYS: &str = "remoteStorageIdleTtlDays";
     /// Rust-only: page disk cache cap in MB (default 10 GB).
     pub const DISK_CACHE_MB: &str = "diskCacheMb";
     /// Rust-only: UI theme name.
@@ -193,9 +202,50 @@ impl Settings {
         }
     }
 
-    /// `remoteStorageEnabled` getter from the Kotlin app: on and a host is set.
+    /// Fallback (Remote/Tailscale) collection URL, or empty when not configured.
+    pub fn remote_fallback_collection_url(&self) -> String {
+        let host = self.string(keys::REMOTE_FALLBACK_HOST);
+        let host = host.trim().trim_end_matches('/');
+        let host = host.split_once("://").map_or(host, |(_, h)| h);
+        if host.is_empty() {
+            return String::new();
+        }
+        let scheme = if self.bool(keys::REMOTE_FALLBACK_USE_HTTPS) {
+            "https"
+        } else {
+            "http"
+        };
+        let port = self
+            .string(keys::REMOTE_FALLBACK_PORT)
+            .trim()
+            .parse::<u32>()
+            .ok()
+            .filter(|p| (1..=65535).contains(p));
+        let server = match port {
+            Some(p) => format!("{scheme}://{host}:{p}"),
+            None => format!("{scheme}://{host}"),
+        };
+        let folder = self.string(keys::REMOTE_FALLBACK_FOLDER);
+        let folder = folder.trim().trim_matches('/');
+        if folder.is_empty() {
+            server
+        } else {
+            format!("{server}/{folder}")
+        }
+    }
+
+    /// Direct mounted SMB/NAS folder path when configured.
+    pub fn remote_local_path(&self) -> Option<PathBuf> {
+        let raw = self.string(keys::REMOTE_LOCAL_PATH);
+        let trimmed = raw.trim();
+        (!trimmed.is_empty()).then(|| PathBuf::from(trimmed))
+    }
+
+    /// `remoteStorageEnabled` getter: on and either a local mount path or a host is set.
     pub fn remote_enabled(&self) -> bool {
-        self.bool(keys::REMOTE_ENABLED) && !self.string(keys::REMOTE_HOST).trim().is_empty()
+        self.bool(keys::REMOTE_ENABLED)
+            && (!self.string(keys::REMOTE_HOST).trim().is_empty()
+                || !self.string(keys::REMOTE_LOCAL_PATH).trim().is_empty())
     }
 }
 
@@ -204,6 +254,7 @@ fn default_bool(key: &str) -> bool {
         key,
         keys::READER_COVER_SOLO
             | keys::REMOTE_USE_HTTPS
+            | keys::REMOTE_FALLBACK_USE_HTTPS
             | keys::REMOTE_REDOWNLOAD
             | keys::SHOW_NSFW_SOURCES
     )
@@ -230,6 +281,7 @@ fn default_i64(key: &str) -> i64 {
     match key {
         keys::REMOTE_CACHE_MB => 2048,
         keys::DISK_CACHE_MB => 10240,
+        keys::REMOTE_IDLE_TTL_DAYS => 3,
         _ => 0,
     }
 }

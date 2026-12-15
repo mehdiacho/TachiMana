@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use crate::backend::Backend;
 use crate::webdav::WebDav;
 use crate::Result;
 
@@ -92,9 +93,20 @@ impl RemoteIndex {
         self.with(|e| e.get(&key_of(source_dir, manga_dir)).map(BTreeSet::len))
     }
 
-    /// Lists one manga folder now and stores the files in it. Returns how many there are.
+    /// Lists one manga folder now over WebDAV and stores the files in it. Returns how many there are.
     pub async fn refresh(&self, dav: &WebDav, source_dir: &str, manga_dir: &str) -> Result<usize> {
-        let listing = dav
+        self.refresh_from(&Backend::WebDav(dav.clone()), source_dir, manga_dir)
+            .await
+    }
+
+    /// Lists one manga folder now from any [`Backend`] and stores the files in it.
+    pub async fn refresh_from(
+        &self,
+        backend: &Backend,
+        source_dir: &str,
+        manga_dir: &str,
+    ) -> Result<usize> {
+        let listing = backend
             .list(&[source_dir.to_owned(), manga_dir.to_owned()])
             .await?;
         let names: BTreeSet<String> = listing

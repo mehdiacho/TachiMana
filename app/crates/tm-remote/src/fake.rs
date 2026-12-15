@@ -10,8 +10,9 @@
 )]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::State;
@@ -27,6 +28,19 @@ pub struct Dav {
     pub auth: Mutex<Option<String>>,
     /// Store one byte less than sent.
     pub short_puts: AtomicBool,
+    /// Ignore `Range` headers and answer `200 OK` with the full body.
+    pub reject_range: AtomicBool,
+    /// If non-zero, answer `503 Service Unavailable` to simulate an offline NAS.
+    pub offline: AtomicBool,
+    /// Optional artificial latency (ms) before responding (to test 500–800 ms LAN failover).
+    pub delay_ms: AtomicU64,
+    /// If non-zero, advertise full Content-Length on GET/Range but truncate the body to simulate
+    /// a mid-stream NAS disconnect.
+    pub drop_after_bytes: AtomicU64,
+    /// Count of `206 Partial Content` Range GETs served.
+    pub range_gets: AtomicU64,
+    /// Count of `200 OK` full GETs served.
+    pub full_gets: AtomicU64,
     pub log: Mutex<Vec<String>>,
 }
 
@@ -87,6 +101,13 @@ async fn handle(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let delay = dav.delay_ms.load(Ordering::Relaxed);
+    if delay > 0 {
+        tokio::time::sleep(Duration::from_millis(delay)).await;
+    }
+    if dav.offline.load(Ordering::Relaxed) {
+        return status(StatusCode::SERVICE_UNAVAILABLE);
+    }
     let path = decode(uri.path());
     dav.log.lock().unwrap().push(format!("{method} {path}"));
     if let Some(want) = dav.auth.lock().unwrap().clone() {
@@ -158,14 +179,58 @@ async fn handle(
         }
         "HEAD" | "GET" => match files.get(&path) {
             Some(b) => {
-                let r = Response::builder()
-                    .status(200)
-                    .header("content-length", b.len());
                 if method == Method::HEAD {
-                    r.body(Body::empty()).unwrap()
-                } else {
-                    r.body(Body::from(b.clone())).unwrap()
+                    return Response::builder()
+                        .status(200)
+                        .header("accept-ranges", "bytes")
+                        .header("content-length", b.len())
+                        .body(Body::empty())
+                        .unwrap();
                 }
+                let drop_at = dav.drop_after_bytes.load(Ordering::Relaxed) as usize;
+                let range_hdr = headers
+                    .get("range")
+                    .and_then(|v| v.to_str().ok())
+                    .filter(|_| !dav.reject_range.load(Ordering::Relaxed));
+                if let Some(rh) = range_hdr.and_then(|s| s.strip_prefix("bytes=")) {
+                    if let Some((a, z)) = rh.split_once('-') {
+                        if let (Ok(start), Ok(end_req)) = (a.parse::<usize>(), z.parse::<usize>()) {
+                            if start < b.len() && start <= end_req {
+                                let end = end_req.min(b.len() - 1);
+                                let slice = b[start..=end].to_vec();
+                                dav.range_gets.fetch_add(1, Ordering::Relaxed);
+                                let full_len = slice.len();
+                                let payload = if drop_at > 0 && drop_at < full_len {
+                                    slice[..drop_at].to_vec()
+                                } else {
+                                    slice
+                                };
+                                return Response::builder()
+                                    .status(StatusCode::PARTIAL_CONTENT)
+                                    .header(
+                                        "content-range",
+                                        format!("bytes {start}-{end}/{}", b.len()),
+                                    )
+                                    .header("content-length", full_len)
+                                    .body(Body::from(payload))
+                                    .unwrap();
+                            }
+                            return status(StatusCode::RANGE_NOT_SATISFIABLE);
+                        }
+                    }
+                }
+                dav.full_gets.fetch_add(1, Ordering::Relaxed);
+                let full_len = b.len();
+                let payload = if drop_at > 0 && drop_at < full_len {
+                    b[..drop_at].to_vec()
+                } else {
+                    b.clone()
+                };
+                Response::builder()
+                    .status(200)
+                    .header("content-length", full_len)
+                    .body(Body::from(payload))
+                    .unwrap()
             }
             None => status(StatusCode::NOT_FOUND),
         },

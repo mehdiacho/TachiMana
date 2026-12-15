@@ -11,7 +11,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tm_core::{settings::keys, AppPaths, Settings};
 use tm_db::{Chapter, Manga};
 use tm_remote::mirror::ChapterRef;
-use tm_remote::{names, Lookup, Mirror, RemoteIndex, Role, UploadQueue, WebDav, WebDavConfig};
+use tm_remote::{
+    names, Backend, DualBackend, LocalMount, Lookup, Mirror, RemoteIndex, Role, SingleBackend,
+    UploadQueue, WebDav, WebDavConfig,
+};
 use ts_rs::TS;
 
 use crate::dto::CmdError;
@@ -109,18 +112,64 @@ fn config_of(s: &Settings) -> WebDavConfig {
     }
 }
 
-/// The client, when NAS storage is on and configured.
-pub fn dav(state: &AppState) -> Option<WebDav> {
+fn fallback_config_of(s: &Settings) -> Option<WebDavConfig> {
+    let url = s.remote_fallback_collection_url();
+    if url.is_empty() {
+        return None;
+    }
+    Some(WebDavConfig {
+        url,
+        username: s.string(keys::REMOTE_USERNAME),
+        password: s.string(keys::REMOTE_PASSWORD),
+    })
+}
+
+/// Builds the active Phase 1 storage [`Backend`]: prefers `LocalMount` (mounted SMB drive)
+/// on PC when configured, with automatic `DualBackend` failover to `WebDav` / Tailscale.
+pub fn backend(state: &AppState) -> Option<Backend> {
     let s = state.settings.lock().ok()?;
     if !s.remote_enabled() {
         return None;
     }
-    match WebDav::new(&config_of(&s)) {
-        Ok(d) => Some(d),
+    backend_from_settings(&s)
+}
+
+fn backend_from_settings(s: &Settings) -> Option<Backend> {
+    let local_mount = s
+        .remote_local_path()
+        .and_then(|p| match LocalMount::new(p) {
+            Ok(m) => Some(SingleBackend::LocalMount(m)),
+            Err(e) => {
+                tracing::warn!("NAS local mount path is not usable: {e}");
+                None
+            }
+        });
+    let primary_dav = if s.remote_collection_url().is_empty() {
+        None
+    } else {
+        match WebDav::new(&config_of(s)) {
+            Ok(d) => Some(SingleBackend::WebDav(d)),
+            Err(e) => {
+                tracing::warn!("NAS WebDAV settings are not usable: {e}");
+                None
+            }
+        }
+    };
+    let fallback_dav = fallback_config_of(s).and_then(|cfg| match WebDav::new(&cfg) {
+        Ok(d) => Some(SingleBackend::WebDav(d)),
         Err(e) => {
-            tracing::warn!("NAS settings are not usable: {e}");
+            tracing::warn!("NAS fallback WebDAV settings are not usable: {e}");
             None
         }
+    });
+
+    match (local_mount, primary_dav, fallback_dav) {
+        (Some(lm), Some(dav), _) => Some(Backend::Dual(DualBackend::new(lm, Some(dav)))),
+        (Some(lm), None, Some(fb)) => Some(Backend::Dual(DualBackend::new(lm, Some(fb)))),
+        (Some(SingleBackend::LocalMount(lm)), None, None) => Some(Backend::LocalMount(lm)),
+        (None, Some(dav), Some(fb)) => Some(Backend::Dual(DualBackend::new(dav, Some(fb)))),
+        (None, Some(SingleBackend::WebDav(dav)), None) => Some(Backend::WebDav(dav)),
+        _ => None,
     }
 }
 
@@ -187,7 +236,7 @@ async fn list_manga(state: &AppState, id: i64) -> R<bool> {
     if manga.is_local() {
         return Ok(false);
     }
-    let (Some(dav), Some(src)) = (dav(state), state.nas.source_name(manga.source)) else {
+    let (Some(be), Some(src)) = (backend(state), state.nas.source_name(manga.source)) else {
         return Ok(false);
     };
     let (sd, md) = (
@@ -197,7 +246,7 @@ async fn list_manga(state: &AppState, id: i64) -> R<bool> {
     if state.nas.index.count_for(&sd, &md).is_some() {
         return Ok(false);
     }
-    match state.nas.index.refresh(&dav, &sd, &md).await {
+    match state.nas.index.refresh_from(&be, &sd, &md).await {
         Ok(_) => Ok(true),
         Err(e) => {
             // Not there yet, or the NAS is unreachable: no marks, and reading falls back as usual.
@@ -207,13 +256,14 @@ async fn list_manga(state: &AppState, id: i64) -> R<bool> {
     }
 }
 
-/// The chapter's archive from the NAS, fetched into the mirror cache when needed. `None` when NAS
-/// storage is off, the NAS does not have it, or it can't be reached (logged).
+/// The chapter's archive from the NAS, fetched into the mirror cache when needed (or opened
+/// directly with zero copy when backed by a mounted SMB folder via `LocalMount`). `None` when
+/// NAS storage is off, the NAS does not have it, or it can't be reached (logged).
 pub async fn fetch_chapter(state: &AppState, manga: &Manga, ch: &Chapter) -> Option<PathBuf> {
     if manga.is_local() {
         return None;
     }
-    let dav = dav(state)?;
+    let be = backend(state)?;
     let name = state.nas.source_name(manga.source);
     let c = chapter_ref(name.as_deref(), manga, ch);
     let m = mirror(state);
@@ -225,14 +275,20 @@ pub async fn fetch_chapter(state: &AppState, manga: &Manga, ch: &Chapter) -> Opt
         );
         let cands = names::chapter_file_names(&ch.name, ch.scanlator.as_deref(), &ch.url);
         if state.nas.index.resolve(&sd, &md, &cands) == Lookup::Unknown {
-            if let Err(e) = state.nas.index.refresh(&dav, &sd, &md).await {
+            if let Err(e) = state.nas.index.refresh_from(&be, &sd, &md).await {
                 tracing::info!("NAS listing failed: {e}");
                 return None;
             }
         }
     }
     let segments = m.segments_for(&state.nas.index, &c)?;
-    match m.fetch(&dav, &segments, |_, _| ()).await {
+    // Zero-copy fast path when reading directly from a mounted SMB folder (`LocalMount`).
+    if let Some(direct) = be.local_path_for(&segments) {
+        if direct.is_file() {
+            return Some(direct);
+        }
+    }
+    match m.fetch_from(&be, &segments, |_, _| ()).await {
         Ok(found) => found,
         Err(e) => {
             tracing::info!("NAS fetch failed: {e}");
@@ -344,8 +400,8 @@ pub fn kick(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        while let Some(dav) = dav(&state) {
-            let Some(job) = state.nas.uploads.run_next(&dav, &state.nas.index).await else {
+        while let Some(be) = backend(&state) {
+            let Some(job) = state.nas.uploads.run_next_on(&be, &state.nas.index).await else {
                 break;
             };
             if job.status == tm_remote::UploadStatus::Done {
