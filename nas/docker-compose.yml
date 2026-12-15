@@ -1,0 +1,15 @@
+services:
+  tachimana-server:
+    build:
+      context: ..
+      dockerfile: nas/Dockerfile
+    container_name: tachimana-server
+    restart: unless-stopped
+    ports:
+      - "25602:25602"
+    environment:
+      TACHIMANA_MANGA_ROOT: /data/manga
+      TACHIMANA_BIND: 0.0.0.0:25602
+      TACHIMANA_LAN_IP: 192.168.0.2
+    volumes:
+      - /volume3/Manga:/data/manga
