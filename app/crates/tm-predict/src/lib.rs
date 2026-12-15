@@ -143,11 +143,9 @@ impl OnlineReadingPredictor {
         let h = hour_of(now_epoch);
         let h_prev = (h + 23) % 24;
         let h_next = (h + 1) % 24;
-        let hour_hits = f64::from(
-            st.hour_hist.get(h).copied().unwrap_or(0)
-                + st.hour_hist.get(h_prev).copied().unwrap_or(0) / 2
-                + st.hour_hist.get(h_next).copied().unwrap_or(0) / 2,
-        );
+        let hour_hits = f64::from(st.hour_hist.get(h).copied().unwrap_or(0))
+            + f64::from(st.hour_hist.get(h_prev).copied().unwrap_or(0)) * 0.5
+            + f64::from(st.hour_hist.get(h_next).copied().unwrap_or(0)) * 0.5;
         let total = (st.sessions.max(1)) as f64;
         let tod = (hour_hits / total).clamp(0.0, 1.0);
 
@@ -245,8 +243,9 @@ impl ReadingPredictor for OnlineReadingPredictor {
         }
 
         let st = self.series.entry(session.manga_key).or_default();
-        let same_sitting =
-            st.last_opened > 0 && session.started_at.saturating_sub(st.last_opened) <= 3600;
+        let same_sitting = st.last_opened > 0
+            && session.started_at >= st.last_opened
+            && (session.started_at - st.last_opened) <= 3600;
         if same_sitting {
             st.total_chapters_in_sittings += 1.0;
         } else {
@@ -264,7 +263,7 @@ impl ReadingPredictor for OnlineReadingPredictor {
         if let Some(rel) = session.chapter_released_at {
             st.release_opens = st.release_opens.saturating_add(1);
             // Opened within 6 hours of release counts as fast release response.
-            if session.started_at.saturating_sub(rel) <= 6 * 3600 {
+            if session.started_at >= rel && (session.started_at - rel) <= 6 * 3600 {
                 st.fast_release_opens = st.fast_release_opens.saturating_add(1);
             }
         }

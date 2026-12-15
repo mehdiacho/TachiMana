@@ -50,13 +50,15 @@ export function CommandPalette() {
         setHelpOpen((v) => !v);
         return;
       }
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && (open || helpOpen)) {
+        e.preventDefault();
+        e.stopPropagation();
         if (open) setOpen(false);
         if (helpOpen) setHelpOpen(false);
       }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open, helpOpen]);
 
   useEffect(() => {
@@ -231,9 +233,10 @@ export function CommandPalette() {
               } else if (e.key === "ArrowUp") {
                 e.preventDefault();
                 setSelected((s) => Math.max(0, s - 1));
-              } else if (e.key === "Enter" && filtered[selected]) {
+              } else if (e.key === "Enter" && filtered.length > 0) {
                 e.preventDefault();
-                filtered[selected].run();
+                const idx = Math.min(selected, filtered.length - 1);
+                filtered[idx]?.run();
               }
             }}
             placeholder="Jump to manga, screen, theme, or action…"

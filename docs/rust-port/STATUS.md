@@ -1,8 +1,14 @@
 # Rust port status
-Updated: 2026-12-15 (Phase 6: `tm-predict` predictive pre-caching engine + offline replay benchmark)
-Current phase: Master Blueprint Phase 6 (`feat/phase6-predictive-cache`) — Phases 0–5 merged (`#51`–`#56`).
+Updated: 2026-12-16 (Three-Musketeers security & reliability hardening across Phases 1–6 & NAS server)
+Current phase: Post-Phase 6 Hardening (`fix/three-musketeers-hardening`) — Phases 0–6 & NAS Dashboard v2 merged (`#51`–`#58`).
 
-Phase 6 (2026-12-15, `feat/phase6-predictive-cache`):
+Three-Musketeers Hardening (2026-12-16, `fix/three-musketeers-hardening`):
+- `tachimana-server`: enforced PIN/Safe-Mode isolation on `/v1/pages/{hash}` and `/v1/page/{hash}/{index}` (`404` when locked, `Cache-Control: private, no-store` when unlocked), replaced static PIN-derived cookie with random 256-bit revocable in-memory sessions (revoked server-side on `POST /v1/auth/lock`), added 5-attempt PIN brute-force rate limiting (`429`), failed closed when `TACHIMANA_PIN` is unset with private libraries, guarded `POST /v1/rescan` with unlock + single-flight + 15s cooldown, added concurrency semaphore on page reads, and fixed `/hello` & `/v1/stats` metadata leaks.
+- `tm-sync::relay`: verified decrypted `seg.from_seq`/`seg.to_seq` against segment filenames (preventing cursor poisoning), rejected empty `link_key` and path separators in IDs, and looped `push_pending` over multi-page journals.
+- `tm-remote`: rejected Windows drive-prefix traversal (`C:foo`) in `LocalMount::path_for`, added unique RAII temp files in `LocalMount::put_file` and `Mirror::fetch_from`, guarded `MirrorMeta` with `Arc<Mutex<()>>`, required exact `Content-Length` match before Idle TTL eviction, fixed `RemoteCbzStream` per-entry ZIP64/zero-byte/tail-len edge cases, and cached LAN probes for 10s in `DualBackend` (with `Backend::get_to` failover).
+- `tm-predict`, `src-tauri`, `CommandPalette.tsx`: fixed `u32 / 2` integer truncation and out-of-order `saturating_sub`, guarded `api.prevent_exit()` on successful tray init, prioritized Tailscale fallback over redundant LAN WebDAV when `LocalMount` is set, and stopped `Escape` propagation in `CommandPalette`.
+
+Phase 6 (2026-12-15, merged in `#57`):
 - `app/crates/tm-predict`: swappable `ReadingPredictor` trait, `device_platform`-tagged `ReadingSession` telemetry, `OnlineReadingPredictor` (online logistic learner over recency, time-of-day, day-of-week, binge velocity, release-response latency, and platform affinity), live Cache Hit Rate & platform divergence telemetry, and 48-hour TTL `PredictiveBucket`.
 - Verified: offline 3-week replay benchmark in `tm-predict/tests/predict.rs` beats naive recency by >30 percentage points; `clippy -D warnings` clean.
 

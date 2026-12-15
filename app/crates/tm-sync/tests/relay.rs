@@ -219,3 +219,47 @@ async fn relay_works_identically_over_local_mount_smb() {
     assert_eq!(rep.applied, 1);
     assert_eq!(rep.new_cursor, 1);
 }
+
+#[tokio::test]
+async fn relay_rejects_renamed_segment_cursor_poisoning_and_empty_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let backend = Backend::LocalMount(LocalMount::new(dir.path()).unwrap());
+
+    let j_a = Journal::open_in_memory("pc-a").unwrap();
+    j_a.record(
+        CHAPTER_READ,
+        json!({"sourceId": 5, "mangaUrl": "/m/9", "chapterUrl": "/c/9"}),
+        json!({"read": true, "lastPageRead": 1}),
+    )
+    .unwrap();
+
+    // Empty link_key must be rejected
+    let empty_peer = RelayPeer {
+        profile_id: "prof-sec",
+        device_id: "pc-a",
+        link_key: "",
+        role: Mode::Both,
+    };
+    assert!(push_pending(&backend, &j_a, empty_peer, 0, 1_700_000_000_000).await.is_err());
+
+    // Push authentic segment seg-000000000001-000000000001.enc
+    let peer = RelayPeer {
+        profile_id: "prof-sec",
+        device_id: "pc-a",
+        link_key: "strong-link-key",
+        role: Mode::Both,
+    };
+    push_pending(&backend, &j_a, peer, 0, 1_700_000_000_000).await.unwrap();
+
+    // Attacker renames it to seg-000000000001-099999999999.enc to poison cursor
+    let peer_dir = dir.path().join(".tachimana").join("sync").join("prof-sec").join("pc-a");
+    std::fs::rename(
+        peer_dir.join("seg-000000000001-000000000001.enc"),
+        peer_dir.join("seg-000000000001-099999999999.enc"),
+    )
+    .unwrap();
+
+    let j_b = Journal::open_in_memory("phone-b").unwrap();
+    let err = pull_from_peer(&backend, &j_b, peer, 0).await;
+    assert!(err.is_err(), "tampered filename sequence range must be rejected");
+}

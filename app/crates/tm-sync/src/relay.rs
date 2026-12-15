@@ -77,6 +77,19 @@ pub fn peer_dir_segments(profile_id: &str, device_id: &str) -> Vec<String> {
     ]
 }
 
+fn validate_relay_params(link_key: &str, profile_id: &str, device_id: &str) -> Result<()> {
+    if link_key.is_empty() {
+        return Err(SyncError::Protocol("relay link_key must not be empty".into()));
+    }
+    if profile_id.is_empty() || profile_id.contains('/') || profile_id.contains('\\') {
+        return Err(SyncError::Protocol("relay profile_id is invalid".into()));
+    }
+    if device_id.is_empty() || device_id.contains('/') || device_id.contains('\\') {
+        return Err(SyncError::Protocol("relay device_id is invalid".into()));
+    }
+    Ok(())
+}
+
 /// Seals `plaintext` bytes using AES-256-GCM with an explicit 12-byte `nonce` (used by deterministic
 /// golden vector tests and by [`seal_segment`]).
 pub fn seal_bytes_with_nonce(
@@ -86,6 +99,7 @@ pub fn seal_bytes_with_nonce(
     nonce: &[u8; NONCE_LEN],
     plaintext: &[u8],
 ) -> Result<Vec<u8>> {
+    validate_relay_params(link_key, profile_id, device_id)?;
     let key = derive_key(link_key);
     let cipher = Aes256Gcm::new_from_slice(&key)
         .map_err(|e| SyncError::Protocol(format!("relay cipher init failed: {e}")))?;
@@ -113,6 +127,7 @@ pub fn unseal_bytes(
     device_id: &str,
     envelope: &[u8],
 ) -> Result<Vec<u8>> {
+    validate_relay_params(link_key, profile_id, device_id)?;
     let min_len = MAGIC.len() + NONCE_LEN + 16;
     if envelope.len() < min_len {
         return Err(SyncError::Protocol("relay segment is too short".into()));
@@ -205,44 +220,52 @@ pub async fn push_pending(
     if !me.role.sends_mine() {
         return Ok(after_seq);
     }
-    let page = journal
-        .after(after_seq, "", MAX_LIMIT)
-        .map_err(|e| SyncError::Protocol(e.to_string()))?;
-    if page.changes.is_empty() {
-        return Ok(after_seq);
+    let mut cursor = after_seq;
+    loop {
+        let page = journal
+            .after(cursor, "", MAX_LIMIT)
+            .map_err(|e| SyncError::Protocol(e.to_string()))?;
+        if page.changes.is_empty() {
+            break;
+        }
+        let from_seq = page
+            .changes
+            .first()
+            .map(|e| e.seq)
+            .unwrap_or(cursor.saturating_add(1));
+        let to_seq = page.next;
+        let segment = RelaySegment {
+            version: 1,
+            profile_id: me.profile_id.to_owned(),
+            device_id: me.device_id.to_owned(),
+            from_seq,
+            to_seq,
+            written_at,
+            entries: page.changes,
+        };
+        let sealed = seal_segment(me.link_key, &segment)?;
+
+        let mut path_segs = peer_dir_segments(me.profile_id, me.device_id);
+        path_segs.push(segment_filename(from_seq, to_seq));
+
+        let tmp_dir = tempfile::tempdir().map_err(SyncError::Io)?;
+        let tmp_file = tmp_dir.path().join("segment.enc");
+        tokio::fs::write(&tmp_file, &sealed)
+            .await
+            .map_err(SyncError::Io)?;
+
+        backend
+            .put_file(&path_segs, &tmp_file)
+            .await
+            .map_err(|e| SyncError::Http(e.to_string()))?;
+
+        cursor = to_seq;
+        if !page.more {
+            break;
+        }
     }
-    let from_seq = page
-        .changes
-        .first()
-        .map(|e| e.seq)
-        .unwrap_or(after_seq.saturating_add(1));
-    let to_seq = page.next;
-    let segment = RelaySegment {
-        version: 1,
-        profile_id: me.profile_id.to_owned(),
-        device_id: me.device_id.to_owned(),
-        from_seq,
-        to_seq,
-        written_at,
-        entries: page.changes,
-    };
-    let sealed = seal_segment(me.link_key, &segment)?;
 
-    let mut path_segs = peer_dir_segments(me.profile_id, me.device_id);
-    path_segs.push(segment_filename(from_seq, to_seq));
-
-    let tmp_dir = tempfile::tempdir().map_err(SyncError::Io)?;
-    let tmp_file = tmp_dir.path().join("segment.enc");
-    tokio::fs::write(&tmp_file, &sealed)
-        .await
-        .map_err(SyncError::Io)?;
-
-    backend
-        .put_file(&path_segs, &tmp_file)
-        .await
-        .map_err(|e| SyncError::Http(e.to_string()))?;
-
-    Ok(to_seq)
+    Ok(cursor)
 }
 
 /// Pulls encrypted relay segments written by `peer.device_id` with `to_seq > cursor`, decrypts
@@ -278,7 +301,7 @@ pub async fn pull_from_peer(
     pending.sort_by_key(|(from, to, _)| (*from, *to));
 
     let tmp_dir = tempfile::tempdir().map_err(SyncError::Io)?;
-    for (_from_seq, to_seq, name) in pending {
+    for (from_seq, to_seq, name) in pending {
         let mut seg_path = dir_segs.clone();
         seg_path.push(name.clone());
         let local = tmp_dir.path().join(&name);
@@ -288,6 +311,12 @@ pub async fn pull_from_peer(
             .map_err(|e| SyncError::Http(e.to_string()))?;
         let raw = tokio::fs::read(&local).await.map_err(SyncError::Io)?;
         let seg = unseal_segment(peer.link_key, peer.profile_id, peer.device_id, &raw)?;
+        if seg.from_seq != from_seq || seg.to_seq != to_seq {
+            return Err(SyncError::Protocol(format!(
+                "relay segment sequence mismatch: filename {from_seq}..={to_seq} != payload {}..={}",
+                seg.from_seq, seg.to_seq
+            )));
+        }
 
         report.segments_read = report.segments_read.saturating_add(1);
         report.entries_received = report.entries_received.saturating_add(seg.entries.len());
@@ -300,7 +329,7 @@ pub async fn pull_from_peer(
                 report.applied = report.applied.saturating_add(1);
             }
         }
-        report.new_cursor = report.new_cursor.max(to_seq);
+        report.new_cursor = report.new_cursor.max(seg.to_seq);
     }
 
     Ok(report)

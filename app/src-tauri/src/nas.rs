@@ -164,8 +164,8 @@ fn backend_from_settings(s: &Settings) -> Option<Backend> {
     });
 
     match (local_mount, primary_dav, fallback_dav) {
-        (Some(lm), Some(dav), _) => Some(Backend::Dual(DualBackend::new(lm, Some(dav)))),
-        (Some(lm), None, Some(fb)) => Some(Backend::Dual(DualBackend::new(lm, Some(fb)))),
+        (Some(lm), _, Some(fb)) => Some(Backend::Dual(DualBackend::new(lm, Some(fb)))),
+        (Some(lm), Some(dav), None) => Some(Backend::Dual(DualBackend::new(lm, Some(dav)))),
         (Some(SingleBackend::LocalMount(lm)), None, None) => Some(Backend::LocalMount(lm)),
         (None, Some(dav), Some(fb)) => Some(Backend::Dual(DualBackend::new(dav, Some(fb)))),
         (None, Some(SingleBackend::WebDav(dav)), None) => Some(Backend::WebDav(dav)),
