@@ -1,8 +1,13 @@
 # Rust port status
-Updated: 2026-12-15 (Phase 1: Storage & Zero-Wait Reading — `LocalMount`, `DualBackend`, HTTP `Range` CBZ streaming, sliding-window prefetcher, Idle TTL Decay & pinning)
-Current phase: Master Blueprint Phase 1 (`feat/phase1-storage-zero-wait`) — P0–P9 merged; Master Blueprint locked at `docs/plan/master-blueprint.md`.
+Updated: 2026-12-15 (Phase 2: `relay-storage/1` encrypted NAS journal carrier + golden vectors)
+Current phase: Master Blueprint Phase 2 (`feat/phase2-relay-and-hygiene`) — Phase 1 merged (`#52`).
 
-Phase 1 (2026-12-15, `feat/phase1-storage-zero-wait`):
+Phase 2 (2026-12-15, `feat/phase2-relay-and-hygiene`):
+- `docs/protocol/capabilities/relay-storage-1.md` & `docs/protocol/vectors/relay-storage-1/`: locked `TMS1` binary envelope (`SHA-256("tachimana-relay-storage-v1:" + linkKey)` + AES-256-GCM with AAD `<profileId>/<deviceId>`) and shared golden vectors verified in both Rust and Kotlin.
+- `tm-sync::relay`: `derive_key`, `seal_segment`, `unseal_segment`, `push_pending`, `pull_from_peer` over any `tm_remote::Backend` (`LocalMount` or `WebDav`), respecting `roles/1` (`Mode::Both` / `ILead` / `TheyLead`); advertised `"relay-storage/1"` in `protocol::CAPABILITIES`.
+- Verified: `tm-sync` 40/40 tests passing (25 unit + 10 lan + 1 phone_queue + 4 relay) and `clippy -D warnings` clean.
+
+Phase 1 (2026-12-15, merged in `#52`):
 - `tm-remote::backend`: `LocalMount` (mounted SMB folder backend with path-traversal guards and atomic writes), `SingleBackend`, `DualBackend` (700 ms LAN probe → Remote/Tailscale failover), and `EndpointMode` (`Lan` / `Remote` / `Offline` with 10 / 2 / 0 prefetch depth).
 - `tm-remote::stream`: `RemoteCbzStream` — parses ZIP EOCD + Central Directory from a 64 KB HTTP `Range` tail read and streams individual pages (STORED + DEFLATE) without downloading the full `.cbz`, with transparent fallback when a server ignores `Range`.
 - `tm-remote::prefetch`: `Prefetcher` — sliding-window background warmer (10 chapters on LAN, 2 on Remote) with immediate generation-based preemption on chapter jump.

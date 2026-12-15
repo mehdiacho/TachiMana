@@ -1,0 +1,13 @@
+{
+  "name": "seal and unseal a relay-storage/1 TMS1 segment deterministically",
+  "linkKey": "test-link-key-0123456789abcdef",
+  "profileId": "prof-main",
+  "deviceId": "phone-pixel",
+  "nonceHex": "000102030405060708090a0b",
+  "fromSeq": 1,
+  "toSeq": 1,
+  "expectedFilename": "seg-000000000001-000000000001.enc",
+  "plaintext": "{\"version\":1,\"profileId\":\"prof-main\",\"deviceId\":\"phone-pixel\",\"fromSeq\":1,\"toSeq\":1,\"writtenAt\":1700000000000,\"entries\":[]}",
+  "expectedKeyHex": "293270bf6d78304a587395e58c9bffdcd9a75167fe06dc865e2d7aecfd5b1097",
+  "expectedEnvelopeB64": "VE1TMQABAgMEBQYHCAkKC+fotwKJCElmHPibZqtg4f0CVlNyZnrp6NP3yk/KZ6RF43x758eyppVKiNpTJU5n7C/N8IvMBfA1AWpGgJ7huHmyH68PQyznVYgrraul/Xq1GiYj00IL+35NEFC9mC7ahnka+s0y+lzurKq4BDYHTBvvrA8KHubXVNOTK/Wg/s9NGd0y94aVoOs/HX0="
+}
