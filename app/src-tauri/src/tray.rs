@@ -57,8 +57,11 @@ pub fn init(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => open_main_window(app),
             "sync" => {
-                let _ = app.emit("tray-sync-now", ());
+                // Trigger real Rust LAN sync & NAS uploads even when the WebView is closed.
+                let state = app.state::<crate::state::AppState>();
+                state.sync.changes.nudge();
                 crate::nas::kick(app);
+                let _ = app.emit("tray-sync-now", ());
             }
             "quit" => {
                 mark_quitting();

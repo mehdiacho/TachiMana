@@ -173,7 +173,7 @@ fn backend_from_settings(s: &Settings) -> Option<Backend> {
     }
 }
 
-fn mirror(state: &AppState) -> Mirror {
+pub(crate) fn mirror(state: &AppState) -> Mirror {
     let mb = state
         .settings
         .lock()

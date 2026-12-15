@@ -41,8 +41,12 @@ pub struct AppState {
     pub host_dir: OnceLock<PathBuf>,
     /// Unix seconds of the last call to the host, for stopping it when idle.
     pub host_used: AtomicU64,
+    /// Unix seconds of the last unexpected ext-host crash, for the single-restart circuit breaker.
+    pub host_last_crash: AtomicU64,
     /// Set while the library update runs (it keeps the host alive and runs once at a time).
     pub updating: AtomicBool,
+    /// Predictive pre-caching engine (Phase 6): online learner + live telemetry.
+    pub predictor: Mutex<tm_predict::OnlineReadingPredictor>,
     /// The download queue, started in `setup` once the async runtime exists.
     pub downloads: OnceLock<tm_download::DownloadManager>,
     /// NAS index, upload queue and source names.
@@ -99,7 +103,9 @@ impl AppState {
             exthost: Mutex::new(None),
             host_dir: OnceLock::new(),
             host_used: AtomicU64::new(0),
+            host_last_crash: AtomicU64::new(0),
             updating: AtomicBool::new(false),
+            predictor: Mutex::new(tm_predict::OnlineReadingPredictor::new()),
             downloads: OnceLock::new(),
             nas,
             sync,

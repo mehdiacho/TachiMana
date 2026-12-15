@@ -1,8 +1,13 @@
 # Rust port status
-Updated: 2026-12-16 (Seamless Sync & Pairing UX redesign + Three-Musketeers hardening)
-Current phase: Post-Phase 6 UX & Hardening (`feat/seamless-pairing-ux`) — Phases 0–6, NAS Dashboard v2 & Hardening merged (`#51`–`#59`).
+Updated: 2026-12-16 (Wired Phase 1–6 Rust engines, circuit breaker, tray sync, and ecosystem Tauri commands)
+Current phase: Post-Phase 6 Engine Wiring (`feat/engine-wiring-and-tray`) — Phases 0–6, Hardening & Seamless Pairing UX merged (`#51`–`#60`).
 
-Seamless Sync & Pairing UX (2026-12-16, `feat/seamless-pairing-ux`):
+Engine Wiring & Tray Upgrades (2026-12-16, `feat/engine-wiring-and-tray`):
+- Added `app/src-tauri/src/ecosystem.rs` wiring `ecosystem_status`, `nas_evict_idle_now`, `nas_pin_series`/`nas_unpin_series`/`nas_is_series_pinned`, `predict_record_open`/`predict_insights` (`OnlineReadingPredictor`), `relay_sync_now` (`tm-sync::relay`), `router_drain_outbox` (`tm-router::PendingOutbox`), `wol_wake_device` (`tm-router::wol`), and `library_updates` chronological feed.
+- Added single-restart `tm-exthost` circuit breaker in `online.rs` (stops respawn loop if helper crashes twice within 30s).
+- Upgraded `tray.rs` *Sync Now* menu handler to nudge real Rust LAN sync (`state.sync.changes.nudge()`) + NAS uploads directly in Rust even when the WebView is closed.
+
+Seamless Sync & Pairing UX (2026-12-16, merged in `#60`):
 - Redesigned `app/ui/src/screens/Sync/SyncScreen.tsx`, `LinkedDevices.tsx`, and `Sync.module.css` for non-technical Mihon users: WhatsApp-style hero QR code card with 3 simple steps and `Ready on this Wi-Fi` status pill, auto-discovered nearby Wi-Fi devices with 1-click inline Pair, clean Linked Devices list, and a collapsed-by-default `Manual & Advanced` drawer for raw 6-digit codes, IP/port addresses, `tachimana://link` URIs, and legacy one-time pulls.
 
 Three-Musketeers Hardening (2026-12-16, merged in `#59`):

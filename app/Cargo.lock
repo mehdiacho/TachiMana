@@ -4013,6 +4013,7 @@ dependencies = [
  "tm-download",
  "tm-exthost",
  "tm-local",
+ "tm-predict",
  "tm-remote",
  "tm-router",
  "tm-sync",
