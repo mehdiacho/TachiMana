@@ -4014,6 +4014,7 @@ dependencies = [
  "tm-exthost",
  "tm-local",
  "tm-remote",
+ "tm-router",
  "tm-sync",
  "tm-track",
  "tm-update",
@@ -4626,6 +4627,19 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
+]
+
+[[package]]
+name = "tm-router"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tm-remote",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

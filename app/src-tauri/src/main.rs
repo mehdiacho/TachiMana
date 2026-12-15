@@ -17,6 +17,7 @@ mod state;
 mod sync;
 mod take;
 mod track;
+mod tray;
 mod update;
 
 use state::AppState;
@@ -78,6 +79,11 @@ fn main() {
             update::init(app.handle());
             // After an app update, bring the extension helper to this version too.
             helper::update_if_stale(app.handle());
+            // Install the system tray so closing the window destroys the WebView while keeping
+            // the Rust core alive in the background.
+            if let Err(e) = tray::init(app.handle()) {
+                tracing::warn!("tray icon unavailable: {e}");
+            }
             // Stop the extension host when it has been idle for a while; it restarts on demand.
             let handle = app.handle().clone();
             std::thread::spawn(move || loop {
@@ -197,9 +203,21 @@ fn main() {
             helper::helper_install_file,
             helper::helper_download,
         ])
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
-        eprintln!("TachiMana: {e}");
-        std::process::exit(1);
+        .build(tauri::generate_context!());
+    match result {
+        Ok(app) => {
+            app.run(|_handle, event| {
+                if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                    if !tray::is_quitting() {
+                        // WebView window was closed: keep the pure Rust core alive in the tray.
+                        api.prevent_exit();
+                    }
+                }
+            });
+        }
+        Err(e) => {
+            eprintln!("TachiMana: {e}");
+            std::process::exit(1);
+        }
     }
 }

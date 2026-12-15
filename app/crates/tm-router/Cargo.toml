@@ -1,0 +1,23 @@
+[package]
+name = "tm-router"
+description = "Distributed download routing policy engine (queue/2), NAS pending outbox, Wake-on-LAN, and dynamic reprioritization"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tm-remote = { path = "../tm-remote" }
+tokio = { version = "1", features = ["fs", "net", "sync", "time"] }
+tempfile.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tm-remote = { path = "../tm-remote", features = ["fake-server"] }
