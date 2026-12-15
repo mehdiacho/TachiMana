@@ -1,8 +1,13 @@
 # Rust port status
-Updated: 2026-12-15 (Phase 3: `tm-router` distributed download router (`queue/2`, `download-worker/1`), NAS pending outbox, WoL, and Tray-Resident Rust Core)
-Current phase: Master Blueprint Phase 3 (`feat/phase3-download-router-tray`) — Phase 2 merged (`#53`).
+Updated: 2026-12-15 (Phase 4: Non-M3 OLED theme, Ctrl+K Command Palette, Ecosystem Pill, per-manga reader prefs/keybinds, retired `desktop/`, added `README.md` + `LICENSE`)
+Current phase: Master Blueprint Phase 4 (`feat/phase4-desktop-redesign-and-polish`) — Phase 3 merged (`#54`).
 
-Phase 3 (2026-12-15, `feat/phase3-download-router-tray`):
+Phase 4 (2026-12-15, `feat/phase4-desktop-redesign-and-polish`):
+- `app/ui`: Added `OLED_BLACK` Pure-Black OLED archival theme (`tokens.css`), `Ctrl+K` fuzzy `CommandPalette` + `?` keyboard shortcuts cheat sheet (`CommandPalette.tsx`, `commandPalette.ts`), Titlebar `EcosystemPill`, and per-manga reader settings + remappable keybinds (`readerPrefs.ts`).
+- Retired legacy Compose Desktop (`desktop/` and legacy `.github/workflows/release.yml`, removed `:desktop` from `settings.gradle.kts`).
+- Added root `README.md` and Apache-2.0 `LICENSE` with clear Yōkai/Suwayomi credits (closes `#49`).
+
+Phase 3 (2026-12-15, merged in `#54`):
 - `tm-router`: new crate implementing two-tier download routing (`OffloadFirst` / `Balanced` / `AlwaysLocal` + ordered custom rules with batch size, network, battery %, thermal >= 40°C gate, charging wattage with `is_charging` fallback), `PendingOutbox` (`.tachimana/queue/pending.jsonl` over `tm_remote::Backend`), `SharedQueue` (dynamic reprioritization + chapter-by-chapter streaming `ChapterCompletion`), and Wake-on-LAN (`wol`).
 - `docs/protocol/vectors/queue-2/routing-rules.json`: 8 shared golden routing vectors verified by both Rust (`tm-router`) and Kotlin (`DownloadRouter`).
 - `src-tauri::tray`: Tray-Resident Rust Core (`tauri` `tray-icon`): closing the main window destroys the WebView (0 MB UI RAM) while keeping the Rust core alive in the system tray (*Open TachiMana*, *Sync Now*, *Quit Completely*); clicking the tray icon recreates the WebView window cleanly.

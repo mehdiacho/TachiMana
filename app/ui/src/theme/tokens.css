@@ -61,6 +61,7 @@
   --tm-icon-rail: 21px;
   --tm-hairline: 1px;
   --tm-focus-ring: 2px;
+  --tm-num-tabular: tabular-nums;
 
   /* §4 motion */
   --tm-motion-fast: 100ms;
@@ -205,4 +206,30 @@
   --tm-label-tracking: 0.12em;
   --tm-shadow-cover: 6px 6px 0 rgba(193, 64, 51, 0.35);
   --tm-cover-placeholder: linear-gradient(160deg, #3a2422, #1d191a);
+}
+
+/* Phase 4: Pure-Black OLED archival theme (hairline borders, zero drop shadows) */
+:root[data-theme="OLED_BLACK"] {
+  --tm-color-background: #000000;
+  --tm-color-surface: #0a0a0c;
+  --tm-color-surface-raised: #141418;
+  --tm-color-titlebar: #000000;
+  --tm-color-primary: #82c4ff;
+  --tm-color-accent: #3b9eff;
+  --tm-color-accent-ripple: rgba(59, 158, 255, 0.14);
+  --tm-color-accent-selected: rgba(59, 158, 255, 0.16);
+  --tm-color-accent-active: rgba(59, 158, 255, 0.22);
+  --tm-color-on-background: #f5f5f7;
+  --tm-color-on-background-med: rgba(245, 245, 247, 0.62);
+  --tm-color-on-background-dim: rgba(245, 245, 247, 0.34);
+  --tm-color-rail-inactive: rgba(245, 245, 247, 0.72);
+  --tm-color-divider: rgba(255, 255, 255, 0.1);
+  --tm-color-hover: rgba(255, 255, 255, 0.06);
+  --tm-color-hover-strong: rgba(255, 255, 255, 0.1);
+  --tm-color-outline: rgba(255, 255, 255, 0.24);
+  --tm-color-outline-faint: rgba(255, 255, 255, 0.12);
+  --tm-color-reader-bg: #000000;
+  --tm-shadow-cover: none;
+  --tm-shadow-modal: 0 0 0 1px rgba(255, 255, 255, 0.14);
+  color-scheme: dark;
 }
