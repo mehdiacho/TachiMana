@@ -9,6 +9,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::backend::Backend;
 use crate::index::RemoteIndex;
 use crate::webdav::WebDav;
 use crate::{Error, Result};
@@ -207,8 +208,13 @@ impl UploadQueue {
         self.save();
     }
 
-    /// Runs the oldest queued job to the end. `None` when nothing is queued.
+    /// Runs the oldest queued job to the end over WebDAV. `None` when nothing is queued.
     pub async fn run_next(&self, dav: &WebDav, index: &RemoteIndex) -> Option<UploadJob> {
+        self.run_next_on(&Backend::WebDav(dav.clone()), index).await
+    }
+
+    /// Runs the oldest queued job to the end against any [`Backend`]. `None` when nothing is queued.
+    pub async fn run_next_on(&self, backend: &Backend, index: &RemoteIndex) -> Option<UploadJob> {
         let job = self.with(|s| {
             let j = s
                 .jobs
@@ -218,7 +224,7 @@ impl UploadQueue {
             Some(j.clone())
         })?;
         self.save();
-        let result = self.upload(&job, dav).await;
+        let result = self.upload(&job, backend).await;
         match result {
             Ok(()) => {
                 index.on_uploaded(&job.segments);
@@ -253,7 +259,7 @@ impl UploadQueue {
         }
     }
 
-    async fn upload(&self, job: &UploadJob, dav: &WebDav) -> Result<()> {
+    async fn upload(&self, job: &UploadJob, backend: &Backend) -> Result<()> {
         if job.segments.len() != 3 {
             return Err(Error::Config(
                 "An upload needs <source>/<manga>/<file>".into(),
@@ -285,8 +291,8 @@ impl UploadQueue {
             let local = std::fs::metadata(&work)
                 .map_err(|e| Error::Io(work.display().to_string(), e))?
                 .len();
-            dav.put_file(&job.segments, &work).await?;
-            match dav.size_of(&job.segments).await? {
+            backend.put_file(&job.segments, &work).await?;
+            match backend.size_of(&job.segments).await? {
                 Some(Some(remote)) if remote == local => Ok(()),
                 Some(Some(remote)) => Err(Error::Server(format!(
                     "The server holds {remote} bytes, expected {local}; the local copy was kept"
