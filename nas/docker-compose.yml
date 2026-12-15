@@ -11,5 +11,8 @@ services:
       TACHIMANA_MANGA_ROOT: /data/manga
       TACHIMANA_BIND: 0.0.0.0:25602
       TACHIMANA_LAN_IP: 192.168.0.2
+      TACHIMANA_DEFAULT_LIBRARY: stablemanga
+      TACHIMANA_PRIVATE_LIBRARIES: Preview
+      TACHIMANA_PIN: ${TACHIMANA_PIN:-}
     volumes:
-      - /volume3/Manga:/data/manga
+      - /volume3/Manga:/data/manga:ro
