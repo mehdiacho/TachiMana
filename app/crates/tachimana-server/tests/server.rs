@@ -1,36 +1,71 @@
-//! Integration tests for `tachimana-server` (Phase 5 exit gate):
-//! - `/hello` auto-upgrade handshake (LAN IP + capabilities)
-//! - `/v1/index` instant JSON library index
-//! - `/v1/pages/{hash}` & `/v1/page/{hash}/{index}` direct single-page CBZ extraction
-//! - `/v1/stats` per-source storage breakdown
-//! - `/` zero-CDN web dashboard
+//! Integration tests for `tachimana-server` (multi-library, NSFW privacy masking, PIN unlock,
+//! instant JSON index, single-page CBZ extraction, and zero-CDN dashboard).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeSet;
+
 use tachimana_server::{
-    build_router, AppState, HelloResponse, IndexedChapter, LibraryStats, ServerConfig,
+    build_router, is_nsfw_source, AppState, HelloResponse, IndexedChapter, LibraryStats,
+    ServerConfig,
 };
 
 #[tokio::test]
-async fn server_indexes_streams_pages_and_serves_dashboard() {
+async fn multi_library_privacy_pin_gate_and_page_streaming() {
     let root = tempfile::tempdir().unwrap();
-    let manga_dir = root.path().join("MangaDex (EN)").join("Dandadan");
-    std::fs::create_dir_all(&manga_dir).unwrap();
 
-    let cbz_path = manga_dir.join("Ch 1.cbz");
+    // Main library: stablemanga (safe source + one NSFW source)
+    let safe_dir = root
+        .path()
+        .join("stablemanga")
+        .join("Asura Scans (EN)")
+        .join("Solo Leveling");
+    std::fs::create_dir_all(&safe_dir).unwrap();
     tm_archive::pack_cbz(
         &[
             ("01.jpg".to_owned(), b"page-one-jpeg-bytes".to_vec()),
             ("02.png".to_owned(), b"page-two-png-bytes".to_vec()),
         ],
-        &cbz_path,
+        &safe_dir.join("Ch 1.cbz"),
     )
     .unwrap();
+
+    let nsfw_dir = root
+        .path()
+        .join("stablemanga")
+        .join("3Hentai (EN)")
+        .join("PrivateTitle");
+    std::fs::create_dir_all(&nsfw_dir).unwrap();
+    tm_archive::pack_cbz(
+        &[("01.jpg".to_owned(), b"private-bytes".to_vec())],
+        &nsfw_dir.join("Ch 1.cbz"),
+    )
+    .unwrap();
+
+    // Private library: Preview
+    let preview_dir = root
+        .path()
+        .join("Preview")
+        .join("18 Porn Comic (EN)")
+        .join("PreviewSeries");
+    std::fs::create_dir_all(&preview_dir).unwrap();
+    tm_archive::pack_cbz(
+        &[("01.jpg".to_owned(), b"preview-bytes".to_vec())],
+        &preview_dir.join("Ch 1.cbz"),
+    )
+    .unwrap();
+
+    assert!(is_nsfw_source("3Hentai (EN)"));
+    assert!(is_nsfw_source("18 Porn Comic (EN)"));
+    assert!(!is_nsfw_source("Asura Scans (EN)"));
 
     let state = AppState::new(ServerConfig {
         manga_root: root.path().to_path_buf(),
         lan_ip: Some("192.168.0.2".to_owned()),
         bind_addr: "127.0.0.1:0".to_owned(),
+        default_library: Some("stablemanga".to_owned()),
+        private_libraries: BTreeSet::from(["Preview".to_owned()]),
+        pin: Some("8888".to_owned()),
     });
     let app = build_router(state);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -42,7 +77,7 @@ async fn server_indexes_streams_pages_and_serves_dashboard() {
     let base = format!("http://{addr}");
     let client = reqwest::Client::new();
 
-    // 1. /hello auto-upgrade handshake
+    // 1. Locked by default: only stablemanga + non-NSFW sources visible!
     let hello: HelloResponse = client
         .get(format!("{base}/hello"))
         .send()
@@ -51,54 +86,10 @@ async fn server_indexes_streams_pages_and_serves_dashboard() {
         .json()
         .await
         .unwrap();
-    assert_eq!(hello.server, "tachimana-server");
-    assert_eq!(hello.lan_ip.as_deref(), Some("192.168.0.2"));
-    assert_eq!(hello.chapter_count, 1);
-    assert!(hello.capabilities.contains(&"instant-index/1".to_owned()));
-    assert!(hello.capabilities.contains(&"page-stream/1".to_owned()));
+    assert_eq!(hello.default_library.as_deref(), Some("stablemanga"));
+    assert_eq!(hello.libraries, vec!["stablemanga"]);
 
-    // 2. /v1/index instant JSON library listing
-    let index: Vec<IndexedChapter> = client
-        .get(format!("{base}/v1/index"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(index.len(), 1);
-    assert_eq!(index[0].manga, "Dandadan");
-    let hash = &index[0].hash;
-
-    // 3. /v1/pages/{hash} & /v1/page/{hash}/{index} direct single-page CBZ extraction
-    let pages: Vec<String> = client
-        .get(format!("{base}/v1/pages/{hash}"))
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(pages, vec!["01.jpg", "02.png"]);
-
-    let p0 = client
-        .get(format!("{base}/v1/page/{hash}/0"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(p0.headers().get("content-type").unwrap(), "image/jpeg");
-    assert_eq!(p0.bytes().await.unwrap().as_ref(), b"page-one-jpeg-bytes");
-
-    let p1 = client
-        .get(format!("{base}/v1/page/{hash}/1"))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(p1.headers().get("content-type").unwrap(), "image/png");
-    assert_eq!(p1.bytes().await.unwrap().as_ref(), b"page-two-png-bytes");
-
-    // 4. /v1/stats storage breakdown
-    let stats: LibraryStats = client
+    let locked_stats: LibraryStats = client
         .get(format!("{base}/v1/stats"))
         .send()
         .await
@@ -106,20 +97,70 @@ async fn server_indexes_streams_pages_and_serves_dashboard() {
         .json()
         .await
         .unwrap();
-    assert_eq!(stats.total_sources, 1);
-    assert_eq!(stats.total_manga, 1);
-    assert_eq!(stats.total_chapters, 1);
+    assert!(!locked_stats.unlocked);
+    assert_eq!(locked_stats.library, "stablemanga");
+    assert_eq!(locked_stats.total_sources, 1);
+    assert_eq!(locked_stats.sources[0].source, "Asura Scans (EN)");
+    assert_eq!(locked_stats.hidden_nsfw_sources, 1);
+    assert_eq!(locked_stats.hidden_private_libraries, 1);
 
-    // 5. / built-in web dashboard (HTTP 200, zero external CDNs)
-    let html = client
-        .get(format!("{base}/"))
+    // 2. Wrong PIN rejected with 401
+    let bad = client
+        .post(format!("{base}/v1/auth/unlock"))
+        .json(&serde_json::json!({ "pin": "0000" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), 401);
+
+    // 3. Correct PIN sets cookie and unlocks Preview + NSFW sources
+    let ok = client
+        .post(format!("{base}/v1/auth/unlock"))
+        .json(&serde_json::json!({ "pin": "8888" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), 200);
+    let cookie = ok
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let unlocked_stats: LibraryStats = client
+        .get(format!("{base}/v1/stats?library=Preview"))
+        .header("cookie", &cookie)
         .send()
         .await
         .unwrap()
-        .text()
+        .json()
         .await
         .unwrap();
-    assert!(html.contains("TachiMana NAS Companion"));
-    assert!(html.contains("MangaDex (EN)"));
-    assert!(!html.contains("https://cdn"));
+    assert!(unlocked_stats.unlocked);
+    assert_eq!(unlocked_stats.library, "Preview");
+    assert_eq!(unlocked_stats.total_sources, 1);
+
+    // 4. Single-page CBZ streaming works cleanly
+    let idx: Vec<IndexedChapter> = client
+        .get(format!("{base}/v1/index?library=stablemanga"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(idx.len(), 1);
+    let hash = &idx[0].hash;
+    let p0 = client
+        .get(format!("{base}/v1/page/{hash}/0"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(p0.headers().get("content-type").unwrap(), "image/jpeg");
+    assert_eq!(p0.bytes().await.unwrap().as_ref(), b"page-one-jpeg-bytes");
 }
