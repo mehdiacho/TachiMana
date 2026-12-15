@@ -1,0 +1,14 @@
+[package]
+name = "tm-predict"
+description = "Privacy-preserving, on-device predictive reading engine with online learning, hit-rate telemetry, and 48h TTL predictive cache bucket"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

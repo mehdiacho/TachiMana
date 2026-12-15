@@ -1,8 +1,12 @@
 # Rust port status
-Updated: 2026-12-15 (Phase 5: `tachimana-server` UGREEN NAS companion server + Docker stack)
-Current phase: Master Blueprint Phase 5 (`feat/phase5-nas-server`) — Phase 4 merged (`#55`, `#49` closed).
+Updated: 2026-12-15 (Phase 6: `tm-predict` predictive pre-caching engine + offline replay benchmark)
+Current phase: Master Blueprint Phase 6 (`feat/phase6-predictive-cache`) — Phases 0–5 merged (`#51`–`#56`).
 
-Phase 5 (2026-12-15, `feat/phase5-nas-server`):
+Phase 6 (2026-12-15, `feat/phase6-predictive-cache`):
+- `app/crates/tm-predict`: swappable `ReadingPredictor` trait, `device_platform`-tagged `ReadingSession` telemetry, `OnlineReadingPredictor` (online logistic learner over recency, time-of-day, day-of-week, binge velocity, release-response latency, and platform affinity), live Cache Hit Rate & platform divergence telemetry, and 48-hour TTL `PredictiveBucket`.
+- Verified: offline 3-week replay benchmark in `tm-predict/tests/predict.rs` beats naive recency by >30 percentage points; `clippy -D warnings` clean.
+
+Phase 5 (2026-12-15, merged in `#56`):
 - `app/crates/tachimana-server`: standalone Rust NAS companion binary + library serving `/hello` (auto-upgrade handshake + LAN IP), `/v1/index` (instant JSON library listing), `/v1/pages/{hash}` & `/v1/page/{hash}/{index}` (direct single-page CBZ extraction), `/v1/stats` (per-source storage breakdown), `/healthz`, and `/` (zero-CDN dark archival web dashboard).
 - `nas/Dockerfile` & `nas/docker-compose.yml`: multi-stage container build targeting UGREEN NASync DXP2800 (`/volume3/Manga:/data/manga`, port `25602`), coexisting cleanly with plain WebDAV fallback.
 
