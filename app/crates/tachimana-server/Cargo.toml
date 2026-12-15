@@ -1,0 +1,25 @@
+[package]
+name = "tachimana-server"
+description = "UGREEN NAS companion server for TachiMana & Mihon: instant JSON library index, direct single-page CBZ extraction, and built-in web dashboard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+tm-archive = { path = "../tm-archive" }
+tokio = { version = "1", features = ["fs", "net", "rt-multi-thread", "macros", "sync"] }
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["fmt"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+tempfile.workspace = true

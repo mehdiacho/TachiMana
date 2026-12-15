@@ -1,8 +1,12 @@
 # Rust port status
-Updated: 2026-12-15 (Phase 4: Non-M3 OLED theme, Ctrl+K Command Palette, Ecosystem Pill, per-manga reader prefs/keybinds, retired `desktop/`, added `README.md` + `LICENSE`)
-Current phase: Master Blueprint Phase 4 (`feat/phase4-desktop-redesign-and-polish`) — Phase 3 merged (`#54`).
+Updated: 2026-12-15 (Phase 5: `tachimana-server` UGREEN NAS companion server + Docker stack)
+Current phase: Master Blueprint Phase 5 (`feat/phase5-nas-server`) — Phase 4 merged (`#55`, `#49` closed).
 
-Phase 4 (2026-12-15, `feat/phase4-desktop-redesign-and-polish`):
+Phase 5 (2026-12-15, `feat/phase5-nas-server`):
+- `app/crates/tachimana-server`: standalone Rust NAS companion binary + library serving `/hello` (auto-upgrade handshake + LAN IP), `/v1/index` (instant JSON library listing), `/v1/pages/{hash}` & `/v1/page/{hash}/{index}` (direct single-page CBZ extraction), `/v1/stats` (per-source storage breakdown), `/healthz`, and `/` (zero-CDN dark archival web dashboard).
+- `nas/Dockerfile` & `nas/docker-compose.yml`: multi-stage container build targeting UGREEN NASync DXP2800 (`/volume3/Manga:/data/manga`, port `25602`), coexisting cleanly with plain WebDAV fallback.
+
+Phase 4 (2026-12-15, merged in `#55`):
 - `app/ui`: Added `OLED_BLACK` Pure-Black OLED archival theme (`tokens.css`), `Ctrl+K` fuzzy `CommandPalette` + `?` keyboard shortcuts cheat sheet (`CommandPalette.tsx`, `commandPalette.ts`), Titlebar `EcosystemPill`, and per-manga reader settings + remappable keybinds (`readerPrefs.ts`).
 - Retired legacy Compose Desktop (`desktop/` and legacy `.github/workflows/release.yml`, removed `:desktop` from `settings.gradle.kts`).
 - Added root `README.md` and Apache-2.0 `LICENSE` with clear Yōkai/Suwayomi credits (closes `#49`).
