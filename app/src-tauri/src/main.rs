@@ -5,6 +5,7 @@ mod changes;
 mod commands;
 mod downloads;
 mod dto;
+mod ecosystem;
 mod helper;
 mod links;
 mod logging;
@@ -209,6 +210,17 @@ fn main() {
             helper::helper_status,
             helper::helper_install_file,
             helper::helper_download,
+            ecosystem::ecosystem_status,
+            ecosystem::nas_evict_idle_now,
+            ecosystem::nas_pin_series,
+            ecosystem::nas_unpin_series,
+            ecosystem::nas_is_series_pinned,
+            ecosystem::predict_record_open,
+            ecosystem::predict_insights,
+            ecosystem::relay_sync_now,
+            ecosystem::router_drain_outbox,
+            ecosystem::wol_wake_device,
+            ecosystem::library_updates,
         ])
         .build(tauri::generate_context!());
     match result {

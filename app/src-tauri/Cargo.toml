@@ -30,6 +30,7 @@ tm-exthost = { path = "../crates/tm-exthost" }
 tm-download = { path = "../crates/tm-download" }
 tm-remote = { path = "../crates/tm-remote" }
 tm-router = { path = "../crates/tm-router" }
+tm-predict = { path = "../crates/tm-predict" }
 tm-backup = { path = "../crates/tm-backup" }
 tm-sync = { path = "../crates/tm-sync" }
 tm-track = { path = "../crates/tm-track" }
