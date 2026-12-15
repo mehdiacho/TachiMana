@@ -12,6 +12,7 @@ pub mod journal;
 pub mod links;
 pub mod protocol;
 pub mod queue;
+pub mod relay;
 pub mod roles;
 pub mod server;
 
