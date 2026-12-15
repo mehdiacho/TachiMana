@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,7 @@ const META_FILE_NAME: &str = "mirror_meta.json";
 pub struct Mirror {
     cache_dir: PathBuf,
     budget_bytes: u64,
+    meta_lock: Arc<Mutex<()>>,
 }
 
 /// What the mirror needs to know about a chapter.
@@ -96,7 +98,22 @@ impl Mirror {
         Self {
             cache_dir: cache_dir.into(),
             budget_bytes: budget_mb.saturating_mul(1024 * 1024),
+            meta_lock: Arc::new(Mutex::new(())),
         }
+    }
+
+    fn update_meta<F, R>(&self, f: F) -> R
+    where
+        F: FnOnce(&mut MirrorMeta) -> R,
+    {
+        let _guard = self
+            .meta_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut meta = self.load_meta();
+        let out = f(&mut meta);
+        self.save_meta(&meta);
+        out
     }
 
     pub fn cache_dir(&self) -> &Path {
@@ -142,27 +159,31 @@ impl Mirror {
 
     /// Records that a series was opened at `now_epoch` (resets its Idle TTL decay clock).
     pub fn touch_series(&self, source_dir: &str, manga_dir: &str, now_epoch: u64) {
-        let mut meta = self.load_meta();
-        meta.series_last_opened
-            .insert(series_key(source_dir, manga_dir), now_epoch);
-        self.save_meta(&meta);
+        self.update_meta(|meta| {
+            meta.series_last_opened
+                .insert(series_key(source_dir, manga_dir), now_epoch);
+        });
     }
 
     /// Pins an entire series so its cached chapters are exempt from TTL decay and budget trims.
     pub fn pin_series(&self, source_dir: &str, manga_dir: &str) {
-        let mut meta = self.load_meta();
-        meta.pinned_series.insert(series_key(source_dir, manga_dir));
-        self.save_meta(&meta);
+        self.update_meta(|meta| {
+            meta.pinned_series.insert(series_key(source_dir, manga_dir));
+        });
     }
 
     pub fn unpin_series(&self, source_dir: &str, manga_dir: &str) {
-        let mut meta = self.load_meta();
-        meta.pinned_series
-            .remove(&series_key(source_dir, manga_dir));
-        self.save_meta(&meta);
+        self.update_meta(|meta| {
+            meta.pinned_series
+                .remove(&series_key(source_dir, manga_dir));
+        });
     }
 
     pub fn is_series_pinned(&self, source_dir: &str, manga_dir: &str) -> bool {
+        let _guard = self
+            .meta_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.load_meta()
             .pinned_series
             .contains(&series_key(source_dir, manga_dir))
@@ -173,33 +194,37 @@ impl Mirror {
         if segments.is_empty() {
             return;
         }
-        let mut meta = self.load_meta();
-        meta.pinned_chapters.insert(chapter_key(segments));
-        self.save_meta(&meta);
+        self.update_meta(|meta| {
+            meta.pinned_chapters.insert(chapter_key(segments));
+        });
     }
 
     pub fn unpin_chapter(&self, segments: &[String]) {
         if segments.is_empty() {
             return;
         }
-        let mut meta = self.load_meta();
-        meta.pinned_chapters.remove(&chapter_key(segments));
-        self.save_meta(&meta);
+        self.update_meta(|meta| {
+            meta.pinned_chapters.remove(&chapter_key(segments));
+        });
     }
 
     /// Pins up to `n` upcoming chapters for offline travel.
     pub fn pin_next_n(&self, chapters: &[Vec<String>], n: usize) {
-        let mut meta = self.load_meta();
-        for segs in chapters.iter().take(n) {
-            if !segs.is_empty() {
-                meta.pinned_chapters.insert(chapter_key(segs));
+        self.update_meta(|meta| {
+            for segs in chapters.iter().take(n) {
+                if !segs.is_empty() {
+                    meta.pinned_chapters.insert(chapter_key(segs));
+                }
             }
-        }
-        self.save_meta(&meta);
+        });
     }
 
     /// Whether a chapter is exempt from eviction (either chapter-pinned or its series is pinned).
     pub fn is_pinned(&self, segments: &[String]) -> bool {
+        let _guard = self
+            .meta_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let meta = self.load_meta();
         Self::is_pinned_in(&meta, segments)
     }
@@ -259,6 +284,11 @@ impl Mirror {
         if let Ok(h) = std::fs::File::options().write(true).open(&f) {
             let _ = h.set_modified(SystemTime::now());
         }
+        if let Some(sk) = series_key_of_segments(segments) {
+            self.update_meta(|meta| {
+                meta.series_last_opened.insert(sk, now_epoch_secs());
+            });
+        }
         Some(f)
     }
 
@@ -293,7 +323,18 @@ impl Mirror {
             return Ok(None);
         };
         let target = self.cache_file_for(segments);
-        let part = target.with_extension("cbz.part");
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let part = target.with_extension(format!("cbz.{nonce}.part"));
+        struct PartGuard(PathBuf);
+        impl Drop for PartGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let _part_guard = PartGuard(part.clone());
         let got = backend
             .get_to(segments, &part, MAX_ARCHIVE_BYTES, progress)
             .await;
@@ -311,16 +352,16 @@ impl Mirror {
             let _ = std::fs::remove_file(&part);
             return Err(e);
         }
-        // Record mapping & series touch so Idle TTL Decay knows which NAS file this cache entry corresponds to.
-        let mut meta = self.load_meta();
-        meta.cached_segments
-            .insert(Self::cache_filename_for(segments), segments.to_vec());
-        if let Some(sk) = series_key_of_segments(segments) {
-            meta.series_last_opened
-                .entry(sk)
-                .or_insert_with(now_epoch_secs);
-        }
-        self.save_meta(&meta);
+        // Record mapping & series touch under lock so concurrent evictions/pins cannot race.
+        self.update_meta(|meta| {
+            meta.cached_segments
+                .insert(Self::cache_filename_for(segments), segments.to_vec());
+            if let Some(sk) = series_key_of_segments(segments) {
+                meta.series_last_opened
+                    .entry(sk)
+                    .or_insert_with(now_epoch_secs);
+            }
+        });
         self.trim();
         Ok(Some(target))
     }
@@ -339,8 +380,14 @@ impl Mirror {
         let Ok(rd) = std::fs::read_dir(&self.cache_dir) else {
             return report;
         };
-        let mut meta = self.load_meta();
-        let mut meta_changed = false;
+        let snapshot = {
+            let _guard = self
+                .meta_lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.load_meta()
+        };
+        let mut evicted_names = Vec::new();
 
         let entries: Vec<(String, u64, u64, PathBuf)> = rd
             .filter_map(std::result::Result::ok)
@@ -365,42 +412,56 @@ impl Mirror {
             .collect();
 
         for (filename, local_len, mtime_secs, path) in entries {
-            let Some(segments) = meta.cached_segments.get(&filename).cloned() else {
+            let Some(segments) = snapshot.cached_segments.get(&filename).cloned() else {
                 // Without knowing the canonical NAS path, refuse to delete blindly.
                 report.skipped_unverified = report.skipped_unverified.saturating_add(1);
                 continue;
             };
-            if Self::is_pinned_in(&meta, &segments) {
+            if Self::is_pinned_in(&snapshot, &segments) {
                 report.skipped_pinned = report.skipped_pinned.saturating_add(1);
                 continue;
             }
             let last_opened = series_key_of_segments(&segments)
-                .and_then(|sk| meta.series_last_opened.get(&sk).copied())
+                .and_then(|sk| snapshot.series_last_opened.get(&sk).copied())
                 .unwrap_or(mtime_secs);
             if now_epoch.saturating_sub(last_opened) < ttl_secs {
                 report.skipped_recent = report.skipped_recent.saturating_add(1);
                 continue;
             }
-            // Verify canonical copy exists on NAS with matching byte size before deleting!
-            let verified = match backend.size_of(&segments).await {
-                Ok(Some(Some(remote_len))) => remote_len == local_len,
-                Ok(Some(None)) => true, // Present on NAS, server omitted Content-Length.
-                Ok(None) | Err(_) => false,
-            };
+            // Verify canonical copy exists on NAS with an exact matching byte size before deleting!
+            let verified = matches!(
+                backend.size_of(&segments).await,
+                Ok(Some(Some(remote_len))) if remote_len == local_len
+            );
             if !verified {
                 report.skipped_unverified = report.skipped_unverified.saturating_add(1);
                 continue;
             }
+            // Re-check pin status under lock before deleting in case user pinned during network I/O.
+            let still_unpinned = {
+                let _guard = self
+                    .meta_lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                !Self::is_pinned_in(&self.load_meta(), &segments)
+            };
+            if !still_unpinned {
+                report.skipped_pinned = report.skipped_pinned.saturating_add(1);
+                continue;
+            }
             if std::fs::remove_file(&path).is_ok() {
-                meta.cached_segments.remove(&filename);
-                meta_changed = true;
+                evicted_names.push(filename);
                 report.evicted_files = report.evicted_files.saturating_add(1);
                 report.freed_bytes = report.freed_bytes.saturating_add(local_len);
             }
         }
 
-        if meta_changed {
-            self.save_meta(&meta);
+        if !evicted_names.is_empty() {
+            self.update_meta(|meta| {
+                for name in evicted_names {
+                    meta.cached_segments.remove(&name);
+                }
+            });
         }
         report
     }

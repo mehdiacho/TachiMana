@@ -278,6 +278,15 @@ async fn idle_ttl_decay_respects_pins_and_verifies_nas_copy() {
     assert!(mirror.cached(&s_recent).is_some());
 }
 
+#[test]
+fn local_mount_rejects_windows_drive_prefix_traversal() {
+    let dir = tempfile::tempdir().unwrap();
+    let lm = LocalMount::new(dir.path()).unwrap();
+    assert!(lm.path_for(&["C:evil.cbz".to_owned()]).is_err());
+    assert!(lm.path_for(&["..".to_owned(), "secret".to_owned()]).is_err());
+    assert!(lm.path_for(&["MangaDex (EN)".to_owned(), "Solo.cbz".to_owned()]).is_ok());
+}
+
 #[tokio::test]
 async fn prefetcher_warms_window_and_preempts_on_chapter_jump() {
     let srv = fake::start().await;

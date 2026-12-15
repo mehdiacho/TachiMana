@@ -60,12 +60,14 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let tray_ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let tray_ready_setup = tray_ready.clone();
     let result = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
         .manage(profiles::ProfileState::new(open, list))
-        .setup(|app| {
+        .setup(move |app| {
             use tauri::Manager;
             if let Ok(res) = app.path().resource_dir() {
                 let _ = app.state::<AppState>().host_dir.set(res.join("ext-host"));
@@ -81,8 +83,13 @@ fn main() {
             helper::update_if_stale(app.handle());
             // Install the system tray so closing the window destroys the WebView while keeping
             // the Rust core alive in the background.
-            if let Err(e) = tray::init(app.handle()) {
-                tracing::warn!("tray icon unavailable: {e}");
+            match tray::init(app.handle()) {
+                Ok(()) => {
+                    tray_ready_setup.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
+                Err(e) => {
+                    tracing::warn!("tray icon unavailable: {e}");
+                }
             }
             // Stop the extension host when it has been idle for a while; it restarts on demand.
             let handle = app.handle().clone();
@@ -206,9 +213,12 @@ fn main() {
         .build(tauri::generate_context!());
     match result {
         Ok(app) => {
-            app.run(|_handle, event| {
+            let tray_ready_run = tray_ready.clone();
+            app.run(move |_handle, event| {
                 if let tauri::RunEvent::ExitRequested { api, .. } = event {
-                    if !tray::is_quitting() {
+                    if tray_ready_run.load(std::sync::atomic::Ordering::SeqCst)
+                        && !tray::is_quitting()
+                    {
                         // WebView window was closed: keep the pure Rust core alive in the tray.
                         api.prevent_exit();
                     }

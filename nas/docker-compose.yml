@@ -13,6 +13,6 @@ services:
       TACHIMANA_LAN_IP: 192.168.0.2
       TACHIMANA_DEFAULT_LIBRARY: stablemanga
       TACHIMANA_PRIVATE_LIBRARIES: Preview
-      TACHIMANA_PIN: ${TACHIMANA_PIN:-}
+      TACHIMANA_PIN: ${TACHIMANA_PIN:?Set TACHIMANA_PIN in .env}
     volumes:
       - /volume3/Manga:/data/manga:ro

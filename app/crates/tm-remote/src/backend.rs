@@ -66,12 +66,23 @@ impl LocalMount {
         &self.root
     }
 
-    /// Resolve `segments` safely under `self.root`, rejecting traversal or path separators.
+    /// Resolve `segments` safely under `self.root`, rejecting traversal, drive prefixes, or path separators.
     pub fn path_for(&self, segments: &[String]) -> Result<PathBuf> {
         let mut p = self.root.clone();
         for s in segments.iter().filter(|s| !s.trim().is_empty()) {
-            if s == "." || s == ".." || s.contains('/') || s.contains('\\') || s.contains('\0') {
+            if s == "."
+                || s == ".."
+                || s.contains('/')
+                || s.contains('\\')
+                || s.contains('\0')
+                || s.contains(':')
+            {
                 return Err(Error::Config(format!("Bad path segment {s:?}")));
+            }
+            let mut comps = Path::new(s).components();
+            match (comps.next(), comps.next()) {
+                (Some(std::path::Component::Normal(_)), None) => {}
+                _ => return Err(Error::Config(format!("Bad path segment {s:?}"))),
             }
             p.push(s);
         }
@@ -150,7 +161,25 @@ impl LocalMount {
                 .await
                 .map_err(|e| Error::Io(parent.display().to_string(), e))?;
         }
-        let part = dest.with_extension("cbz.part");
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let part_name = format!(
+            ".{}.{}.part",
+            dest.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("upload"),
+            nonce
+        );
+        let part = dest.with_file_name(part_name);
+        struct PartGuard(PathBuf);
+        impl Drop for PartGuard {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let _guard = PartGuard(part.clone());
         tokio::fs::copy(file, &part)
             .await
             .map_err(|e| Error::Io(part.display().to_string(), e))?;
@@ -409,6 +438,13 @@ pub struct DualBackend {
     fallback: Option<SingleBackend>,
     probe_timeout: Duration,
     mode: Arc<Mutex<EndpointMode>>,
+    last_lan_ok: Arc<Mutex<Option<std::time::Instant>>>,
+}
+
+const LAN_PROBE_CACHE_TTL: Duration = Duration::from_secs(10);
+
+fn is_failover_error(e: &Error) -> bool {
+    !matches!(e, Error::Config(_) | Error::Archive(_))
 }
 
 impl DualBackend {
@@ -426,7 +462,30 @@ impl DualBackend {
             fallback,
             probe_timeout,
             mode: Arc::new(Mutex::new(EndpointMode::Lan)),
+            last_lan_ok: Arc::new(Mutex::new(None)),
         }
+    }
+
+    fn lan_probe_is_fresh(&self) -> bool {
+        self.last_lan_ok
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some_and(|ts| ts.elapsed() < LAN_PROBE_CACHE_TTL)
+    }
+
+    fn mark_lan_ok(&self) {
+        *self
+            .last_lan_ok
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(std::time::Instant::now());
+        self.set_mode(EndpointMode::Lan);
+    }
+
+    fn clear_lan_ok(&self) {
+        *self
+            .last_lan_ok
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
     }
 
     pub fn active_mode(&self) -> EndpointMode {
@@ -484,15 +543,13 @@ impl DualBackend {
             }
         }
 
-        let primary_res = if self.fallback.is_some() {
-            match tokio::time::timeout(self.probe_timeout, self.primary.probe(self.probe_timeout))
-                .await
-            {
-                Ok(true) => {
-                    self.set_mode(EndpointMode::Lan);
-                    op(&self.primary).await
-                }
-                _ => Err(Error::Server("LAN endpoint unreachable".into())),
+        let primary_res = if self.fallback.is_some() && !self.lan_probe_is_fresh() {
+            if self.primary.probe(self.probe_timeout).await {
+                self.mark_lan_ok();
+                op(&self.primary).await
+            } else {
+                self.clear_lan_ok();
+                Err(Error::Server("LAN endpoint unreachable".into()))
             }
         } else {
             op(&self.primary).await
@@ -500,10 +557,14 @@ impl DualBackend {
 
         match primary_res {
             Ok(v) => {
-                self.set_mode(EndpointMode::Lan);
+                self.mark_lan_ok();
                 Ok(v)
             }
             Err(primary_err) => {
+                if !is_failover_error(&primary_err) {
+                    return Err(primary_err);
+                }
+                self.clear_lan_ok();
                 let Some(fb) = self.fallback.as_ref() else {
                     self.set_mode(EndpointMode::Offline);
                     return Err(primary_err);
@@ -643,23 +704,55 @@ impl Backend {
                 };
                 if mode == EndpointMode::Remote {
                     if let Some(fb) = d.fallback.as_ref() {
-                        return fb.get_to(segments, target, max_bytes, progress).await;
+                        match fb.get_to(segments, target, max_bytes, &mut progress).await {
+                            Ok(n) => return Ok(n),
+                            Err(e) => {
+                                if d.primary.probe(d.probe_timeout).await {
+                                    d.mark_lan_ok();
+                                    return d.primary.get_to(segments, target, max_bytes, progress).await;
+                                }
+                                d.set_mode(EndpointMode::Offline);
+                                return Err(e);
+                            }
+                        }
                     }
                 }
-                match d
-                    .primary
-                    .get_to(segments, target, max_bytes, &mut progress)
-                    .await
-                {
-                    Ok(n) => Ok(n),
+                let primary_ok = if d.fallback.is_some() && !d.lan_probe_is_fresh() {
+                    if d.primary.probe(d.probe_timeout).await {
+                        d.mark_lan_ok();
+                        true
+                    } else {
+                        d.clear_lan_ok();
+                        false
+                    }
+                } else {
+                    true
+                };
+                let primary_res = if primary_ok {
+                    d.primary.get_to(segments, target, max_bytes, &mut progress).await
+                } else {
+                    Err(Error::Server("LAN endpoint unreachable".into()))
+                };
+                match primary_res {
+                    Ok(n) => {
+                        d.mark_lan_ok();
+                        Ok(n)
+                    }
                     Err(e) => {
+                        if !is_failover_error(&e) {
+                            return Err(e);
+                        }
+                        d.clear_lan_ok();
                         if let Some(fb) = d.fallback.as_ref() {
                             let res = fb.get_to(segments, target, max_bytes, progress).await;
                             if res.is_ok() {
                                 d.set_mode(EndpointMode::Remote);
+                            } else {
+                                d.set_mode(EndpointMode::Offline);
                             }
                             res
                         } else {
+                            d.set_mode(EndpointMode::Offline);
                             Err(e)
                         }
                     }

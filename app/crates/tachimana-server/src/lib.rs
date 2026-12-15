@@ -2,10 +2,11 @@
 //! direct single-page CBZ extraction, NSFW/private-library privacy masking behind a PIN gate,
 //! live rescanning, and a rich zero-CDN archival web dashboard.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -14,8 +15,14 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokio::sync::Semaphore;
 
 const COOKIE_NAME: &str = "tm_unlock";
+const SESSION_TTL: Duration = Duration::from_secs(12 * 60 * 60);
+const MAX_PIN_FAILURES: u32 = 5;
+const PIN_LOCKOUT_DURATION: Duration = Duration::from_secs(60);
+const RESCAN_COOLDOWN: Duration = Duration::from_secs(15);
+const MAX_CONCURRENT_PAGE_READS: usize = 4;
 
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
@@ -31,12 +38,29 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
-    /// Deterministic session token derived from the configured PIN (never equal to the raw PIN).
-    fn session_token(&self) -> Option<String> {
-        let pin = self.pin.as_deref().filter(|p| !p.is_empty())?;
-        let digest = Sha256::digest(format!("tachimana-server-pin-v1:{pin}").as_bytes());
-        Some(digest.iter().map(|b| format!("{b:02x}")).collect())
+    fn has_pin(&self) -> bool {
+        self.pin.as_deref().is_some_and(|p| !p.is_empty())
     }
+}
+
+fn generate_session_token() -> Option<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).ok()?;
+    Some(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn extract_cookie_token(headers: &HeaderMap) -> Option<String> {
+    let cookie_hdr = headers.get(header::COOKIE).and_then(|v| v.to_str().ok())?;
+    let prefix = format!("{COOKIE_NAME}=");
+    for pair in cookie_hdr.split(';') {
+        let trimmed = pair.trim();
+        if let Some(val) = trimmed.strip_prefix(&prefix) {
+            if !val.is_empty() {
+                return Some(val.to_owned());
+            }
+        }
+    }
+    None
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -113,18 +137,35 @@ pub struct LibraryStats {
     pub sources: Vec<SourceStats>,
 }
 
+#[derive(Debug, Clone)]
+struct IndexedEntry {
+    path: PathBuf,
+    is_restricted: bool,
+}
+
 #[derive(Debug, Default)]
 struct IndexCache {
     chapters: Vec<IndexedChapter>,
-    by_hash: BTreeMap<String, PathBuf>,
+    by_hash: BTreeMap<String, IndexedEntry>,
     libraries: Vec<String>,
     last_scan_epoch: u64,
+}
+
+#[derive(Debug, Default)]
+struct PinRateLimiter {
+    consecutive_failures: u32,
+    locked_until: Option<Instant>,
 }
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<ServerConfig>,
     index: Arc<RwLock<IndexCache>>,
+    sessions: Arc<RwLock<HashMap<String, Instant>>>,
+    pin_limiter: Arc<Mutex<PinRateLimiter>>,
+    rescan_in_flight: Arc<AtomicBool>,
+    last_rescan: Arc<Mutex<Option<Instant>>>,
+    page_semaphore: Arc<Semaphore>,
     started_at: Instant,
 }
 
@@ -184,6 +225,11 @@ impl AppState {
         let state = Self {
             config: Arc::new(config),
             index: Arc::new(RwLock::new(IndexCache::default())),
+            sessions: Arc::new(RwLock::new(HashMap::new())),
+            pin_limiter: Arc::new(Mutex::new(PinRateLimiter::default())),
+            rescan_in_flight: Arc::new(AtomicBool::new(false)),
+            last_rescan: Arc::new(Mutex::new(None)),
+            page_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_PAGE_READS)),
             started_at: Instant::now(),
         };
         state.rescan();
@@ -191,7 +237,7 @@ impl AppState {
     }
 
     pub fn rescan(&self) -> usize {
-        let cache = scan_root(&self.config.manga_root);
+        let cache = scan_root(&self.config.manga_root, &self.config.private_libraries);
         let count = cache.chapters.len();
         if let Ok(mut guard) = self.index.write() {
             *guard = cache;
@@ -200,22 +246,18 @@ impl AppState {
     }
 
     fn is_unlocked(&self, headers: &HeaderMap) -> bool {
-        let Some(expected) = self.config.session_token() else {
-            // No PIN configured: nothing is locked.
-            return true;
-        };
-        let Some(cookie_hdr) = headers.get(header::COOKIE).and_then(|v| v.to_str().ok()) else {
+        if !self.config.has_pin() {
+            // Fail closed when private libraries are configured without a PIN.
+            return self.config.private_libraries.is_empty();
+        }
+        let Some(token) = extract_cookie_token(headers) else {
             return false;
         };
-        for pair in cookie_hdr.split(';') {
-            let trimmed = pair.trim();
-            if let Some(val) = trimmed.strip_prefix(&format!("{COOKIE_NAME}=")) {
-                if constant_time_eq(val.as_bytes(), expected.as_bytes()) {
-                    return true;
-                }
-            }
-        }
-        false
+        let now = Instant::now();
+        let Ok(sessions) = self.sessions.read() else {
+            return false;
+        };
+        sessions.get(&token).is_some_and(|exp| *exp > now)
     }
 
     fn is_private_library(&self, name: &str) -> bool {
@@ -235,16 +277,27 @@ impl AppState {
         }
         libs.iter()
             .find(|l| unlocked || !self.is_private_library(l))
-            .or_else(|| libs.first())
             .cloned()
             .unwrap_or_else(|| "default".to_owned())
     }
 
-    fn path_for_hash(&self, hash: &str) -> Option<PathBuf> {
+    fn entry_for_hash(&self, hash: &str) -> Option<IndexedEntry> {
         self.index
             .read()
             .ok()
             .and_then(|g| g.by_hash.get(hash).cloned())
+    }
+
+    fn visible_chapter_count(&self, unlocked: bool) -> usize {
+        self.index
+            .read()
+            .map(|g| {
+                g.chapters
+                    .iter()
+                    .filter(|c| unlocked || (!self.is_private_library(&c.library) && !c.is_nsfw))
+                    .count()
+            })
+            .unwrap_or(0)
     }
 }
 
@@ -271,7 +324,7 @@ pub fn chapter_hash(library: &str, source: &str, manga: &str, file: &str) -> Str
 /// Scans `root`. Supports both:
 /// - Multi-library layout: `<root>/<library>/<source>/<manga>/<chapter>.cbz` (e.g. `/volume3/Manga`)
 /// - Single-library layout: `<root>/<source>/<manga>/<chapter>.cbz` (mapped to library `"default"`)
-fn scan_root(root: &Path) -> IndexCache {
+fn scan_root(root: &Path, private_libraries: &BTreeSet<String>) -> IndexCache {
     let mut cache = IndexCache {
         last_scan_epoch: now_epoch(),
         ..Default::default()
@@ -303,12 +356,18 @@ fn scan_root(root: &Path) -> IndexCache {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "default".to_owned());
+        let is_priv = private_libraries
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&lib_name));
         cache.libraries.push(lib_name.clone());
-        scan_library(&lib_name, root, &mut cache);
+        scan_library(&lib_name, is_priv, root, &mut cache);
     } else {
         for (lib_name, lib_path) in top_subdirs {
+            let is_priv = private_libraries
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(&lib_name));
             cache.libraries.push(lib_name.clone());
-            scan_library(&lib_name, &lib_path, &mut cache);
+            scan_library(&lib_name, is_priv, &lib_path, &mut cache);
         }
         cache.libraries.sort_by_key(|s| s.to_ascii_lowercase());
     }
@@ -323,12 +382,12 @@ fn has_readable_at_depth_2(source_dir: &Path) -> bool {
     let Ok(mangas) = std::fs::read_dir(source_dir) else {
         return false;
     };
-    for m in mangas.filter_map(Result::ok).take(12) {
+    for m in mangas.filter_map(Result::ok) {
         if !m.path().is_dir() {
             continue;
         }
         if let Ok(files) = std::fs::read_dir(m.path()) {
-            for f in files.filter_map(Result::ok).take(12) {
+            for f in files.filter_map(Result::ok) {
                 if f.path().is_file() && tm_archive::is_readable(&f.path()) {
                     return true;
                 }
@@ -338,7 +397,7 @@ fn has_readable_at_depth_2(source_dir: &Path) -> bool {
     false
 }
 
-fn scan_library(library: &str, lib_root: &Path, cache: &mut IndexCache) {
+fn scan_library(library: &str, is_private_lib: bool, lib_root: &Path, cache: &mut IndexCache) {
     let Ok(sources) = std::fs::read_dir(lib_root) else {
         return;
     };
@@ -372,7 +431,13 @@ fn scan_library(library: &str, lib_root: &Path, cache: &mut IndexCache) {
                 let file_name = file_entry.file_name().to_string_lossy().into_owned();
                 let size_bytes = file_entry.metadata().map(|m| m.len()).unwrap_or(0);
                 let hash = chapter_hash(library, &src_name, &manga_name, &file_name);
-                cache.by_hash.insert(hash.clone(), file_path);
+                cache.by_hash.insert(
+                    hash.clone(),
+                    IndexedEntry {
+                        path: file_path,
+                        is_restricted: is_private_lib || nsfw,
+                    },
+                );
                 cache.chapters.push(IndexedChapter {
                     hash,
                     library: library.to_owned(),
@@ -431,7 +496,7 @@ async fn hello(State(state): State<AppState>, headers: HeaderMap) -> Json<HelloR
             let visible_count = g
                 .chapters
                 .iter()
-                .filter(|c| unlocked || !state.is_private_library(&c.library))
+                .filter(|c| unlocked || (!state.is_private_library(&c.library) && !c.is_nsfw))
                 .count();
             (visible_libs, visible_count)
         })
@@ -635,29 +700,107 @@ fn build_stats(state: &AppState, unlocked: bool, requested_lib: Option<&str>) ->
     }
 }
 
-async fn post_rescan(State(state): State<AppState>) -> Json<serde_json::Value> {
-    let count = tokio::task::spawn_blocking(move || state.rescan())
-        .await
-        .unwrap_or(0);
-    Json(serde_json::json!({ "ok": true, "chapters": count }))
+async fn post_rescan(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let unlocked = state.is_unlocked(&headers);
+    if state.config.has_pin() && !unlocked {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "ok": false, "error": "Unlock required to rescan" })),
+        )
+            .into_response();
+    }
+    if let Ok(last) = state.last_rescan.lock() {
+        if let Some(ts) = *last {
+            if ts.elapsed() < RESCAN_COOLDOWN {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(serde_json::json!({ "ok": false, "error": "Rescan cooldown active" })),
+                )
+                    .into_response();
+            }
+        }
+    }
+    if state
+        .rescan_in_flight
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "ok": false, "error": "Rescan already in progress" })),
+        )
+            .into_response();
+    }
+    let state_bg = state.clone();
+    let res = tokio::task::spawn_blocking(move || state_bg.rescan()).await;
+    state.rescan_in_flight.store(false, Ordering::SeqCst);
+    if let Ok(mut last) = state.last_rescan.lock() {
+        *last = Some(Instant::now());
+    }
+    if res.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let visible = state.visible_chapter_count(unlocked);
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({ "ok": true, "chapters": visible })),
+    )
+        .into_response()
 }
 
 async fn post_unlock(State(state): State<AppState>, Json(body): Json<UnlockRequest>) -> Response {
     let Some(expected_pin) = state.config.pin.as_deref().filter(|p| !p.is_empty()) else {
+        if !state.config.private_libraries.is_empty() {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(serde_json::json!({ "unlocked": false, "error": "PIN not configured" })),
+            )
+                .into_response();
+        }
         return (
             StatusCode::OK,
             Json(serde_json::json!({ "unlocked": true })),
         )
             .into_response();
     };
+    if let Ok(mut limiter) = state.pin_limiter.lock() {
+        if let Some(until) = limiter.locked_until {
+            if Instant::now() < until {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Json(serde_json::json!({ "unlocked": false, "error": "Too many failed PIN attempts; try again shortly" })),
+                )
+                    .into_response();
+            }
+            limiter.locked_until = None;
+            limiter.consecutive_failures = 0;
+        }
+    }
     if !constant_time_eq(body.pin.trim().as_bytes(), expected_pin.as_bytes()) {
+        if let Ok(mut limiter) = state.pin_limiter.lock() {
+            limiter.consecutive_failures = limiter.consecutive_failures.saturating_add(1);
+            if limiter.consecutive_failures >= MAX_PIN_FAILURES {
+                limiter.locked_until = Some(Instant::now() + PIN_LOCKOUT_DURATION);
+            }
+        }
         return (
             StatusCode::UNAUTHORIZED,
             Json(serde_json::json!({ "unlocked": false, "error": "Invalid PIN" })),
         )
             .into_response();
     }
-    let token = state.config.session_token().unwrap_or_default();
+    if let Ok(mut limiter) = state.pin_limiter.lock() {
+        limiter.consecutive_failures = 0;
+        limiter.locked_until = None;
+    }
+    let Some(token) = generate_session_token() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if let Ok(mut sessions) = state.sessions.write() {
+        let now = Instant::now();
+        sessions.retain(|_, exp| *exp > now);
+        sessions.insert(token.clone(), now + SESSION_TTL);
+    }
     let cookie = format!("{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200");
     (
         StatusCode::OK,
@@ -667,7 +810,12 @@ async fn post_unlock(State(state): State<AppState>, Json(body): Json<UnlockReque
         .into_response()
 }
 
-async fn post_lock() -> Response {
+async fn post_lock(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Some(token) = extract_cookie_token(&headers) {
+        if let Ok(mut sessions) = state.sessions.write() {
+            sessions.remove(&token);
+        }
+    }
     let cookie = format!("{COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
     (
         StatusCode::OK,
@@ -677,10 +825,22 @@ async fn post_lock() -> Response {
         .into_response()
 }
 
-async fn get_pages(State(state): State<AppState>, AxumPath(hash): AxumPath<String>) -> Response {
-    let Some(path) = state.path_for_hash(&hash) else {
+async fn get_pages(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(hash): AxumPath<String>,
+) -> Response {
+    let Some(entry) = state.entry_for_hash(&hash) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if entry.is_restricted && !state.is_unlocked(&headers) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let _permit = match state.page_semaphore.clone().acquire_owned().await {
+        Ok(p) => p,
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    };
+    let path = entry.path;
     match tokio::task::spawn_blocking(move || tm_archive::page_names(&path)).await {
         Ok(Ok(pages)) => Json(pages).into_response(),
         _ => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -689,11 +849,21 @@ async fn get_pages(State(state): State<AppState>, AxumPath(hash): AxumPath<Strin
 
 async fn get_page(
     State(state): State<AppState>,
+    headers: HeaderMap,
     AxumPath((hash, index)): AxumPath<(String, usize)>,
 ) -> Response {
-    let Some(path) = state.path_for_hash(&hash) else {
+    let Some(entry) = state.entry_for_hash(&hash) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if entry.is_restricted && !state.is_unlocked(&headers) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let _permit = match state.page_semaphore.clone().acquire_owned().await {
+        Ok(p) => p,
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    };
+    let is_restricted = entry.is_restricted;
+    let path = entry.path;
     let res = tokio::task::spawn_blocking(move || -> Option<(String, Vec<u8>)> {
         let names = tm_archive::page_names(&path).ok()?;
         let name = names.get(index)?.clone();
@@ -702,12 +872,18 @@ async fn get_page(
     })
     .await;
 
+    let cache_control = if is_restricted {
+        "private, no-store"
+    } else {
+        "public, max-age=31536000, immutable"
+    };
+
     match res {
         Ok(Some((name, bytes))) => (
             StatusCode::OK,
             [
                 (header::CONTENT_TYPE, content_type_for(&name)),
-                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+                (header::CACHE_CONTROL, cache_control),
             ],
             bytes,
         )

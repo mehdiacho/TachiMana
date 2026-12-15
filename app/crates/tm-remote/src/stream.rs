@@ -107,7 +107,14 @@ impl RemoteCbzStream {
         }
 
         // Reuse the Central Directory slice if it was already inside our initial tail read!
-        let cd_bytes = if cd_offset >= tail_start && cd_end_excl <= file_size {
+        let expected_tail_len = usize::try_from(file_size.saturating_sub(tail_start))
+            .map_err(|_| Error::Server("Tail length overflow".into()))?;
+        let cd_bytes = if cd_size == 0 {
+            Vec::new()
+        } else if cd_offset >= tail_start
+            && cd_end_excl <= file_size
+            && tail_bytes.len() == expected_tail_len
+        {
             let rel_start = usize::try_from(cd_offset.saturating_sub(tail_start))
                 .map_err(|_| Error::Server("Central Directory offset overflow".into()))?;
             let rel_end = usize::try_from(cd_end_excl.saturating_sub(tail_start))
@@ -159,11 +166,22 @@ impl RemoteCbzStream {
             .pages
             .get(page_index)
             .ok_or_else(|| Error::Server(format!("Page index {page_index} out of range")))?;
-        if entry.uncompressed_size > tm_archive::MAX_PAGE_BYTES {
+        if entry.uncompressed_size > tm_archive::MAX_PAGE_BYTES
+            || entry.compressed_size > tm_archive::MAX_PAGE_BYTES
+        {
             return Err(Error::Server(format!(
-                "Page {} is too large ({} bytes)",
-                entry.name, entry.uncompressed_size
+                "Page {} is too large (uncompressed={}, compressed={})",
+                entry.name, entry.uncompressed_size, entry.compressed_size
             )));
+        }
+        if entry.compressed_size == 0 {
+            return match entry.compression_method {
+                METHOD_STORED => Ok(Vec::new()),
+                _ => Err(Error::Server(format!(
+                    "Empty compressed stream for {}",
+                    entry.name
+                ))),
+            };
         }
 
         let start = entry.local_header_offset;
@@ -311,12 +329,20 @@ fn parse_central_directory(cd: &[u8], expected: usize) -> Result<Vec<StreamPageE
             )));
         }
         let compression_method = read_u16_le(cd, pos.saturating_add(10))?;
-        let compressed_size = u64::from(read_u32_le(cd, pos.saturating_add(20))?);
-        let uncompressed_size = u64::from(read_u32_le(cd, pos.saturating_add(24))?);
+        let comp32 = read_u32_le(cd, pos.saturating_add(20))?;
+        let uncomp32 = read_u32_le(cd, pos.saturating_add(24))?;
         let name_len = usize::from(read_u16_le(cd, pos.saturating_add(28))?);
         let extra_len = read_u16_le(cd, pos.saturating_add(30))?;
         let comment_len = usize::from(read_u16_le(cd, pos.saturating_add(32))?);
-        let local_header_offset = u64::from(read_u32_le(cd, pos.saturating_add(42))?);
+        let offset32 = read_u32_le(cd, pos.saturating_add(42))?;
+        if comp32 == u32::MAX || uncomp32 == u32::MAX || offset32 == u32::MAX {
+            return Err(Error::Server(
+                "ZIP64 per-entry sentinel is not supported for Range streaming".into(),
+            ));
+        }
+        let compressed_size = u64::from(comp32);
+        let uncompressed_size = u64::from(uncomp32);
+        let local_header_offset = u64::from(offset32);
 
         let name_start = pos.saturating_add(46);
         let name_end = name_start.saturating_add(name_len);
