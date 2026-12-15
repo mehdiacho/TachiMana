@@ -422,7 +422,7 @@ function RefusedOffer({ refused, empty }: { refused: NonNullable<LinksDto["refus
   );
 }
 
-export function LinkedDevices() {
+export function LinkedDevices({ showManualForm = false }: { showManualForm?: boolean } = {}) {
   const q = useLinks();
   const [showText, setShowText] = useState(false);
   if (q.isPending) {
@@ -434,43 +434,61 @@ export function LinkedDevices() {
   }
   if (q.isError || !q.data) return <div className={l.error}>Couldn't read the linked devices.</div>;
   const d = q.data;
+  const ready = d.addresses.length > 0;
   return (
     <>
+      {d.refused && <RefusedOffer refused={d.refused} empty={d.empty} />}
+      <TakeAsks />
+
       <div className={s.card}>
         <div className={s.linkCode}>
-          {d.qrSvg ? (
-            <img className={s.qr} src={`data:image/svg+xml;utf8,${encodeURIComponent(d.qrSvg)}`} alt="Link code as a QR code" width={180} height={180} />
-          ) : (
-            <Skeleton width="180px" height={180} radius="8px" />
-          )}
+          <div className={s.qrFrame}>
+            {d.qrSvg ? (
+              <img className={s.qr} src={`data:image/svg+xml;utf8,${encodeURIComponent(d.qrSvg)}`} alt="Link code as a QR code" width={176} height={176} />
+            ) : (
+              <Skeleton width="176px" height={176} radius="8px" />
+            )}
+          </div>
           <div className={s.linkText}>
-            <div className={s.deviceName}>Link a phone to {d.profileName ? `“${d.profileName}”` : "this profile"}</div>
-            <div className={st.rowDesc}>
-              Scan this code with your phone's camera, or in the phone app open Settings, then LAN sync, then Link to a computer, then Scan QR code. If you have more than one install, pick the one to link. Or type one of these addresses and the pairing code {spacedCode(d.pairingCode)}.
-            </div>
-            {d.addresses.length > 0 ? <div className={st.rowDesc}>{d.addresses.join(" · ")}</div> : <div className={st.rowDesc}>Waiting for the sync server to start…</div>}
-            <div className={st.rowDesc}>Linked devices talk over your home network without encryption, the same as sync with the code.</div>
-            {d.uri && (
+            <div className={s.deviceName}>Link a phone or tablet{d.profileName ? ` to “${d.profileName}”` : ""}</div>
+            <ol className={s.steps}>
+              <li>Open <strong>Mihon</strong> on your phone</li>
+              <li>Go to <strong>More → Settings → LAN Sync → Link to a computer</strong></li>
+              <li>Point your camera at this QR code to pair automatically</li>
+            </ol>
+            {ready ? (
+              <div className={s.readyPill}>
+                <span className={s.readyDot} aria-hidden /> Ready on this Wi-Fi
+              </div>
+            ) : (
+              <div className={st.rowDesc}>Starting local sync server…</div>
+            )}
+            {showManualForm && d.uri && (
               <TextButton onClick={() => setShowText((v) => !v)} aria-expanded={showText}>
-                {showText ? "Hide the link code" : "Show the link code as text"}
+                {showText ? "Hide link URI" : "Show link URI as text"}
               </TextButton>
             )}
-            {showText && d.uri && <code className={s.uri}>{d.uri}</code>}
+            {showManualForm && showText && d.uri && <code className={s.uri}>{d.uri}</code>}
           </div>
         </div>
       </div>
-      {d.refused && <RefusedOffer refused={d.refused} empty={d.empty} />}
-      <TakeAsks />
+
+      <div className={st.section}>Linked devices</div>
       <div role="list" aria-label="Linked devices">
         {d.links.length === 0 ? (
-          <div className={s.searching}>No devices linked to this profile yet.</div>
+          <div className={s.searching}>No devices linked yet. Scan the QR code above or pick a nearby device below.</div>
         ) : (
           d.links.map((k) => <LinkRow key={k.peerDeviceId} link={k} />)
         )}
       </div>
       {d.links.length > 0 && <SyncNow />}
-      <div className={st.fieldLabel}>Link to another device</div>
-      <LinkForm empty={d.empty} />
+
+      {showManualForm && (
+        <>
+          <div className={st.fieldLabel}>Link manually by address or URI</div>
+          <LinkForm empty={d.empty} />
+        </>
+      )}
     </>
   );
 }

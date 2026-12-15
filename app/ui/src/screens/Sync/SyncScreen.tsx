@@ -1,12 +1,13 @@
-// Sync (behaviour from ui/sync/SyncPage.kt): this device's pairing code and addresses, pulling
-// another device's library over the LAN, and Mihon-compatible backup files.
-import { Laptop, Plus, RefreshCw, Save, Wifi } from "lucide-react";
+// Sync: seamless WhatsApp-style QR pairing + 1-click nearby Wi-Fi discovery, linked devices,
+// Mihon-compatible .tachibk backup/restore, and an expandable Manual & Advanced section.
+import { ChevronDown, ChevronUp, Laptop, Link2, Plus, RefreshCw, Save, Smartphone, Wifi } from "lucide-react";
 import { useState } from "react";
 import { api } from "../../api/commands";
-import { queryClient, keys, useSyncStatus } from "../../api/queries";
-import { ErrorState, Loading, OutlinedButton, PrimaryButton } from "../../components/ui";
+import { queryClient, keys, useLinks, useSyncStatus } from "../../api/queries";
+import { ErrorState, Loading, OutlinedButton, PrimaryButton, TextButton } from "../../components/ui";
 import type { CmdError } from "../../gen/CmdError";
 import type { PeerDto } from "../../gen/PeerDto";
+import { useAction } from "../../hooks/useAction";
 import { cleanCode, isCode, parsePort, reportLine, spacedCode, splitAddress } from "../../lib/sync";
 import l from "../Library/Library.module.css";
 import st from "../Settings/Settings.module.css";
@@ -17,7 +18,86 @@ import s from "./Sync.module.css";
 
 const DEFAULT_PORT = "27193";
 
-function PeerRow({ peer, canPull, pulling, onPull }: { peer: PeerDto; canPull: boolean; pulling: boolean; onPull: () => void }) {
+function NearbyPeerCard({
+  peer,
+  alreadyLinked,
+}: {
+  peer: PeerDto;
+  alreadyLinked: boolean;
+}) {
+  const [pairing, setPairing] = useState(false);
+  const [code, setCode] = useState("");
+  const link = useAction(
+    async () => {
+      const out = await api.linkDevice(`${peer.host}:${peer.port}`, code);
+      await queryClient.invalidateQueries({ queryKey: keys.links });
+      setPairing(false);
+      setCode("");
+      return out;
+    },
+    { ok: (m) => (m.restarting ? `Paired with ${m.link.peerName}. Restarting…` : `Paired with ${m.link.peerName}.`), toastError: true },
+  );
+
+  return (
+    <div className={s.card} role="listitem">
+      <div className={st.row} style={{ padding: 0 }}>
+        <Smartphone size={20} className={st.rowIcon} />
+        <div className={st.rowText}>
+          <span className={st.rowTitle}>{peer.name}</span>
+          <span className={st.rowDesc}>
+            {alreadyLinked ? "Already linked on this Wi-Fi" : "Found on this Wi-Fi network"}
+          </span>
+        </div>
+        {alreadyLinked ? (
+          <span className={s.readyPill}>
+            <span className={s.readyDot} aria-hidden /> Linked
+          </span>
+        ) : (
+          <PrimaryButton onClick={() => setPairing((v) => !v)}>
+            <Link2 size={15} /> {pairing ? "Cancel" : "Pair"}
+          </PrimaryButton>
+        )}
+      </div>
+      {pairing && !alreadyLinked && (
+        <form
+          className={s.inlinePair}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (code.length === 6) void link.run();
+          }}
+        >
+          <div className={st.rowDesc}>
+            Enter the 6-digit code shown on <strong>{peer.name}</strong> (Settings → LAN Sync) to confirm pairing:
+          </div>
+          <div className={s.addRow}>
+            <input
+              className={`${l.field} ${s.codeInput}`}
+              value={spacedCode(code)}
+              onChange={(e) => setCode(cleanCode(e.target.value))}
+              placeholder="6-digit code"
+              inputMode="numeric"
+              autoComplete="off"
+              autoFocus
+            />
+            <PrimaryButton type="submit" busy={link.pending} disabled={code.length !== 6 || link.pending}>
+              {link.pending ? "Pairing…" : "Confirm Pair"}
+            </PrimaryButton>
+            <TextButton type="button" onClick={() => setPairing(false)}>
+              Cancel
+            </TextButton>
+          </div>
+          {link.error && (
+            <div className={l.error} role="alert">
+              {link.error}
+            </div>
+          )}
+        </form>
+      )}
+    </div>
+  );
+}
+
+function LegacyPeerRow({ peer, canPull, pulling, onPull }: { peer: PeerDto; canPull: boolean; pulling: boolean; onPull: () => void }) {
   return (
     <div className={st.row} role="listitem">
       <Laptop size={20} className={st.rowIcon} />
@@ -27,15 +107,17 @@ function PeerRow({ peer, canPull, pulling, onPull }: { peer: PeerDto; canPull: b
           {peer.host}:{peer.port}
         </span>
       </div>
-      <PrimaryButton onClick={onPull} disabled={!canPull} busy={pulling} title={canPull ? undefined : "Enter the other device's pairing code first"}>
-        {pulling ? "Syncing…" : "Pull"}
-      </PrimaryButton>
+      <OutlinedButton onClick={onPull} disabled={!canPull} busy={pulling} title={canPull ? undefined : "Enter the other device's pairing code first"}>
+        {pulling ? "Syncing…" : "Pull once"}
+      </OutlinedButton>
     </div>
   );
 }
 
 export function SyncScreen() {
   const status = useSyncStatus();
+  const linksQuery = useLinks();
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [code, setCode] = useState("");
   const [host, setHost] = useState("");
   const [port, setPort] = useState(DEFAULT_PORT);
@@ -50,13 +132,14 @@ export function SyncScreen() {
   const st_ = status.data;
   const d = st_.device;
   const busy = st_.progress !== null || pullingId !== null;
+  const linkedNames = new Set((linksQuery.data?.links ?? []).map((k) => k.peerName.toLowerCase()));
 
   const pull = async (peer: PeerDto) => {
     setPullingId(peer.id);
     try {
       await api.syncPull(peer.id, code);
     } catch {
-      // The error is in the status (lastError), shown below.
+      // Error surfaced via status.lastError
     } finally {
       setPullingId(null);
       void queryClient.invalidateQueries({ queryKey: keys.sync });
@@ -99,85 +182,33 @@ export function SyncScreen() {
   return (
     <div className={st.screen}>
       <div className={st.col}>
-        <h1 className={st.title}>Sync</h1>
+        <h1 className={st.title}>Sync &amp; Devices</h1>
 
-        <div className={st.section}>This device</div>
-        <div className={s.card}>
-          <div className={s.deviceName}>{d.name}</div>
-          <div className={st.fieldLabel}>Pairing code</div>
-          <div className={s.code} aria-label={`Pairing code ${d.pairingCode.split("").join(" ")}`}>
-            {spacedCode(d.pairingCode)}
-          </div>
-          <div className={st.rowDesc}>Another device enters this code to pull your library.</div>
-          {d.port !== null && (
-            <div className={s.addresses}>
-              <Wifi size={16} className={st.rowIcon} />
-              <span className={st.rowDesc}>
-                Listening on port {d.port}
-                {d.addresses.length > 0 && <> · {d.addresses.map((a) => `${a}:${d.port}`).join(" · ")}</>}
-              </span>
-            </div>
-          )}
-          {d.error && (
-            <div className={l.error} role="alert">
-              {d.error}
-            </div>
-          )}
-        </div>
-
-        <div className={st.section}>Linked devices</div>
-        <LinkedDevices />
-
-        <div className={st.section}>Sync from another device</div>
-        <label className={st.field}>
-          <span className={st.fieldLabel}>Their pairing code</span>
-          <input
-            className={`${l.field} ${s.codeInput}`}
-            value={spacedCode(code)}
-            onChange={(e) => setCode(cleanCode(e.target.value))}
-            placeholder="6-digit code"
-            inputMode="numeric"
-            autoComplete="off"
-            spellCheck={false}
-          />
-        </label>
-        <div className={st.fieldLabel}>Found on this network</div>
-        <div role="list">
-          {st_.peers.length === 0 ? (
-            <div className={s.searching}>
-              <RefreshCw size={16} className={s.spin} aria-hidden /> Looking for other TachiMana devices on this network…
-            </div>
-          ) : (
-            st_.peers.map((p) => <PeerRow key={p.id} peer={p} canPull={isCode(code) && !busy} pulling={pullingId === p.id} onPull={() => void pull(p)} />)
-          )}
-        </div>
-        <div className={st.fieldLabel}>Add by address</div>
-        <div className={s.addRow}>
-          <input
-            className={l.field}
-            value={host}
-            onChange={(e) => {
-              const sp = splitAddress(e.target.value);
-              setHost(sp.host);
-              if (sp.port) setPort(sp.port);
-              setAddNote(null);
-            }}
-            onKeyDown={(e) => e.key === "Enter" && void add()}
-            placeholder="192.168.x.x"
-            aria-label="Address"
-            spellCheck={false}
-            maxLength={255}
-          />
-          <input className={`${l.field} ${s.port}`} value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, "").slice(0, 5))} aria-label="Port" inputMode="numeric" />
-          <OutlinedButton onClick={() => void add()} disabled={!host.trim()} busy={adding}>
-            {!adding && <Plus size={16} />} {adding ? "Checking…" : "Add"}
-          </OutlinedButton>
-        </div>
-        {addNote && (
+        {d.error && (
           <div className={l.error} role="alert">
-            {addNote}
+            {d.error}
           </div>
         )}
+
+        <LinkedDevices showManualForm={advancedOpen} />
+
+        <div className={st.section}>Nearby on this Wi-Fi</div>
+        <div role="list" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {st_.peers.length === 0 ? (
+            <div className={s.searching}>
+              <RefreshCw size={16} className={s.spin} aria-hidden /> Listening for Mihon or TachiMana devices on your Wi-Fi…
+            </div>
+          ) : (
+            st_.peers.map((p) => (
+              <NearbyPeerCard
+                key={p.id}
+                peer={p}
+                alreadyLinked={linkedNames.has(p.name.toLowerCase())}
+              />
+            ))
+          )}
+        </div>
+
         {st_.progress && (
           <div className={s.card} role="status">
             <span className={s.progress}>
@@ -198,16 +229,16 @@ export function SyncScreen() {
           </div>
         )}
 
-        <div className={st.section}>Backup</div>
+        <div className={st.section}>Backup &amp; Restore</div>
         <RestoreBackup disabled={backupBusy !== null || busy} />
         <div className={st.row}>
           <Save size={20} className={st.rowIcon} />
           <div className={st.rowText}>
-            <span className={st.rowTitle}>Export backup</span>
-            <span className={st.rowDesc}>Save a .tachibk that Mihon, Yōkai or Tachiyomi can import: your library, read progress, categories, tracking, extension repos, the extensions you have installed and which chapters are downloaded (not the files). Settings and passwords are not included.</span>
+            <span className={st.rowTitle}>Export Mihon backup</span>
+            <span className={st.rowDesc}>Save a .tachibk file with your library, reading progress, categories, and trackers.</span>
           </div>
           <OutlinedButton onClick={() => void save()} busy={backupBusy !== null}>
-            {backupBusy === "export" ? "Saving…" : "Save file…"}
+            {backupBusy === "export" ? "Saving…" : "Export…"}
           </OutlinedButton>
         </div>
         {backupNote && (
@@ -215,6 +246,86 @@ export function SyncScreen() {
             {backupNote.text}
           </div>
         )}
+
+        <div className={st.section}>Manual &amp; Advanced</div>
+        <button
+          type="button"
+          className={s.advancedToggle}
+          aria-expanded={advancedOpen}
+          onClick={() => setAdvancedOpen((v) => !v)}
+        >
+          <span>Manual pairing code, IP addresses &amp; one-time pull</span>
+          {advancedOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </button>
+
+        {advancedOpen && (
+          <div className={s.advancedBody}>
+            <div className={s.card}>
+              <div className={s.deviceName}>{d.name}</div>
+              <div className={st.fieldLabel}>This device's 6-digit pairing code</div>
+              <div className={s.code} aria-label={`Pairing code ${d.pairingCode.split("").join(" ")}`}>
+                {spacedCode(d.pairingCode)}
+              </div>
+              {d.port !== null && (
+                <div className={s.addresses}>
+                  <Wifi size={16} className={st.rowIcon} />
+                  <span className={st.rowDesc}>
+                    Port {d.port}
+                    {d.addresses.length > 0 && <> · {d.addresses.map((a) => `${a}:${d.port}`).join(" · ")}</>}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className={st.fieldLabel}>One-time pull by code or IP</div>
+            <label className={st.field}>
+              <span className={st.fieldLabel}>Their pairing code</span>
+              <input
+                className={`${l.field} ${s.codeInput}`}
+                value={spacedCode(code)}
+                onChange={(e) => setCode(cleanCode(e.target.value))}
+                placeholder="6-digit code"
+                inputMode="numeric"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </label>
+            {st_.peers.length > 0 && (
+              <div role="list">
+                {st_.peers.map((p) => (
+                  <LegacyPeerRow key={p.id} peer={p} canPull={isCode(code) && !busy} pulling={pullingId === p.id} onPull={() => void pull(p)} />
+                ))}
+              </div>
+            )}
+            <div className={s.addRow}>
+              <input
+                className={l.field}
+                value={host}
+                onChange={(e) => {
+                  const sp = splitAddress(e.target.value);
+                  setHost(sp.host);
+                  if (sp.port) setPort(sp.port);
+                  setAddNote(null);
+                }}
+                onKeyDown={(e) => e.key === "Enter" && void add()}
+                placeholder="192.168.x.x"
+                aria-label="Address"
+                spellCheck={false}
+                maxLength={255}
+              />
+              <input className={`${l.field} ${s.port}`} value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, "").slice(0, 5))} aria-label="Port" inputMode="numeric" />
+              <OutlinedButton onClick={() => void add()} disabled={!host.trim()} busy={adding}>
+                {!adding && <Plus size={16} />} {adding ? "Checking…" : "Add"}
+              </OutlinedButton>
+            </div>
+            {addNote && (
+              <div className={l.error} role="alert">
+                {addNote}
+              </div>
+            )}
+          </div>
+        )}
+
         <RestoreOffer offer={st_.offer} />
       </div>
     </div>
