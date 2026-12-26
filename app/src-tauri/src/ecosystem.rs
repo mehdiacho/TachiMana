@@ -247,13 +247,21 @@ pub async fn relay_sync_now(
     };
 
     for link in links {
+        let cursor_key = format!("relay:{}", link.peer_device_id);
+        let mut cur = journal
+            .cursor(&cursor_key)
+            .map_err(|e| CmdError::internal(format!("relay cursor read failed: {e}")))?;
+
         let me = RelayPeer {
             profile_id: &profile_id,
             device_id: &my_device_id,
             link_key: &link.key,
             role: link.mode,
         };
-        let _ = push_pending(&backend, &journal, me, 0, now_ms).await;
+        let pushed = push_pending(&backend, &journal, me, cur.pushed, now_ms)
+            .await
+            .map_err(|e| CmdError::new("relayPushFailed", e.to_string()))?;
+        cur.pushed = cur.pushed.max(pushed);
 
         let peer = RelayPeer {
             profile_id: &profile_id,
@@ -261,11 +269,15 @@ pub async fn relay_sync_now(
             link_key: &link.key,
             role: link.mode,
         };
-        if let Ok(rep) = pull_from_peer(&backend, &journal, peer, 0).await {
-            summary.peers_synced = summary.peers_synced.saturating_add(1);
-            summary.segments_read = summary.segments_read.saturating_add(rep.segments_read);
-            summary.entries_applied = summary.entries_applied.saturating_add(rep.applied);
-        }
+        let rep = pull_from_peer(&backend, &journal, peer, cur.pulled)
+            .await
+            .map_err(|e| CmdError::new("relayPullFailed", e.to_string()))?;
+        cur.pulled = cur.pulled.max(rep.new_cursor);
+        let _ = journal.set_cursor(&cursor_key, cur);
+
+        summary.peers_synced = summary.peers_synced.saturating_add(1);
+        summary.segments_read = summary.segments_read.saturating_add(rep.segments_read);
+        summary.entries_applied = summary.entries_applied.saturating_add(rep.applied);
     }
     Ok(summary)
 }
@@ -314,8 +326,9 @@ pub fn library_updates(state: State<'_, AppState>, limit: Option<usize>) -> R<Ve
         }
     }
     items.sort_by(|a, b| {
-        b.date_fetch
-            .cmp(&a.date_fetch)
+        let ts_a = if a.date_fetch > 0 { a.date_fetch } else { a.date_upload };
+        let ts_b = if b.date_fetch > 0 { b.date_fetch } else { b.date_upload };
+        ts_b.cmp(&ts_a)
             .then_with(|| b.date_upload.cmp(&a.date_upload))
             .then_with(|| b.chapter_id.cmp(&a.chapter_id))
     });

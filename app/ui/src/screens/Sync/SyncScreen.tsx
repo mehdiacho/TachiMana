@@ -12,29 +12,46 @@ import { useAction } from "../../hooks/useAction";
 import { cleanCode, isCode, parsePort, reportLine, spacedCode, splitAddress } from "../../lib/sync";
 import l from "../Library/Library.module.css";
 import st from "../Settings/Settings.module.css";
-import { LinkedDevices } from "./LinkedDevices";
+import { KeepChoice, LinkedDevices, type Keep } from "./LinkedDevices";
 import { RestoreBackup } from "./RestoreBackup";
 import { RestoreOffer } from "./RestoreOffer";
 import s from "./Sync.module.css";
 
 const DEFAULT_PORT = "27193";
 
+function formatPeerAddress(host: string, port: number): string {
+  return host.includes(":") && !host.startsWith("[") ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
 function NearbyPeerCard({
   peer,
   alreadyLinked,
+  empty,
 }: {
   peer: PeerDto;
   alreadyLinked: boolean;
+  empty: boolean;
 }) {
   const [pairing, setPairing] = useState(false);
   const [code, setCode] = useState("");
+  const [other, setOther] = useState<string | null>(null);
+  const [keeping, setKeeping] = useState<Keep | null>(null);
   const link = useAction(
-    async () => {
-      const out = await api.linkDevice(`${peer.host}:${peer.port}`, code);
-      await queryClient.invalidateQueries({ queryKey: keys.links });
-      setPairing(false);
-      setCode("");
-      return out;
+    async (keep?: Keep) => {
+      setKeeping(keep ?? null);
+      try {
+        const out = await api.linkDevice(formatPeerAddress(peer.host, peer.port), code, keep);
+        await queryClient.invalidateQueries({ queryKey: keys.links });
+        setPairing(false);
+        setCode("");
+        setOther(null);
+        return out;
+      } catch (e) {
+        if ((e as CmdError).kind === "otherProfile") setOther((e as CmdError).message);
+        throw e;
+      } finally {
+        setKeeping(null);
+      }
     },
     { ok: (m) => (m.restarting ? `Paired with ${m.link.peerName}. Restarting…` : `Paired with ${m.link.peerName}.`), toastError: true },
   );
@@ -54,7 +71,7 @@ function NearbyPeerCard({
             <span className={s.readyDot} aria-hidden /> Linked
           </span>
         ) : (
-          <PrimaryButton onClick={() => setPairing((v) => !v)}>
+          <PrimaryButton onClick={() => { setPairing((v) => !v); setOther(null); }}>
             <Link2 size={15} /> {pairing ? "Cancel" : "Pair"}
           </PrimaryButton>
         )}
@@ -64,7 +81,7 @@ function NearbyPeerCard({
           className={s.inlinePair}
           onSubmit={(e) => {
             e.preventDefault();
-            if (code.length === 6) void link.run();
+            if (code.length === 6 && other === null) void link.run();
           }}
         >
           <div className={st.rowDesc}>
@@ -74,23 +91,34 @@ function NearbyPeerCard({
             <input
               className={`${l.field} ${s.codeInput}`}
               value={spacedCode(code)}
-              onChange={(e) => setCode(cleanCode(e.target.value))}
+              onChange={(e) => { setCode(cleanCode(e.target.value)); setOther(null); }}
               placeholder="6-digit code"
               inputMode="numeric"
               autoComplete="off"
               autoFocus
             />
-            <PrimaryButton type="submit" busy={link.pending} disabled={code.length !== 6 || link.pending}>
+            <PrimaryButton type="submit" busy={link.pending && other === null} disabled={code.length !== 6 || link.pending || other !== null}>
               {link.pending ? "Pairing…" : "Confirm Pair"}
             </PrimaryButton>
-            <TextButton type="button" onClick={() => setPairing(false)}>
+            <TextButton type="button" onClick={() => { setPairing(false); setOther(null); }}>
               Cancel
             </TextButton>
           </div>
-          {link.error && (
-            <div className={l.error} role="alert">
-              {link.error}
-            </div>
+          {other !== null ? (
+            <KeepChoice
+              message={other}
+              other={peer.name}
+              empty={empty}
+              busy={link.pending ? keeping : null}
+              onKeep={(k) => void link.run(k)}
+              onCancel={() => { setOther(null); link.setError(null); }}
+            />
+          ) : (
+            link.error && (
+              <div className={l.error} role="alert">
+                {link.error}
+              </div>
+            )
           )}
         </form>
       )}
@@ -133,7 +161,8 @@ export function SyncScreen() {
   const st_ = status.data;
   const d = st_.device;
   const busy = st_.progress !== null || pullingId !== null;
-  const linkedNames = new Set((linksQuery.data?.links ?? []).map((k) => k.peerName.toLowerCase()));
+  const linkedIds = new Set((linksQuery.data?.links ?? []).map((k) => k.peerDeviceId));
+  const profileEmpty = linksQuery.data?.empty ?? false;
 
   const pull = async (peer: PeerDto) => {
     setPullingId(peer.id);
@@ -204,7 +233,8 @@ export function SyncScreen() {
               <NearbyPeerCard
                 key={p.id}
                 peer={p}
-                alreadyLinked={linkedNames.has(p.name.toLowerCase())}
+                alreadyLinked={linkedIds.has(p.id)}
+                empty={profileEmpty}
               />
             ))
           )}
