@@ -61,10 +61,15 @@ function ModeChoice({ link }: { link: LinkDto }) {
   const save = useAction(
     async (want: Mode) => {
       setMode(want);
-      const held = await api.linkSetMode(link.peerDeviceId, want);
-      setMode(held);
-      await queryClient.invalidateQueries({ queryKey: keys.links });
-      return held;
+      try {
+        const held = await api.linkSetMode(link.peerDeviceId, want);
+        setMode(held);
+        await queryClient.invalidateQueries({ queryKey: keys.links });
+        return held;
+      } catch (e) {
+        setMode(link.mode);
+        throw e;
+      }
     },
     { ok: (held) => (held === "both" ? `${link.peerName} and this PC now stay in step both ways.` : held === "iLead" ? `${link.peerName} now follows this PC.` : `This PC now follows ${link.peerName}.`), toastError: true },
   );
@@ -282,7 +287,7 @@ function keepSentence(keep: Keep, empty: boolean, other: string): string {
 }
 
 /** The choice when the two devices are on different profiles. */
-function KeepChoice({ message, other, empty, busy, onKeep, onCancel }: { message: string; other: string; empty: boolean; busy: Keep | null; onKeep: (k: Keep) => void; onCancel: () => void }) {
+export function KeepChoice({ message, other, empty, busy, onKeep, onCancel }: { message: string; other: string; empty: boolean; busy: Keep | null; onKeep: (k: Keep) => void; onCancel: () => void }) {
   return (
     <div className={s.choice} role="alertdialog" aria-label={`Choose how to bring in ${other}'s library`}>
       <div className={st.rowDesc}>{message}</div>

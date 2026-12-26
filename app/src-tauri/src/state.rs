@@ -43,6 +43,8 @@ pub struct AppState {
     pub host_used: AtomicU64,
     /// Unix seconds of the last unexpected ext-host crash, for the single-restart circuit breaker.
     pub host_last_crash: AtomicU64,
+    /// Unix seconds until which the ext-host circuit breaker stays open.
+    pub host_circuit_until: AtomicU64,
     /// Set while the library update runs (it keeps the host alive and runs once at a time).
     pub updating: AtomicBool,
     /// Predictive pre-caching engine (Phase 6): online learner + live telemetry.
@@ -104,6 +106,7 @@ impl AppState {
             host_dir: OnceLock::new(),
             host_used: AtomicU64::new(0),
             host_last_crash: AtomicU64::new(0),
+            host_circuit_until: AtomicU64::new(0),
             updating: AtomicBool::new(false),
             predictor: Mutex::new(tm_predict::OnlineReadingPredictor::new()),
             downloads: OnceLock::new(),

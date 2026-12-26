@@ -1,8 +1,13 @@
 # Rust port status
-Updated: 2026-12-16 (Dedicated Updates screen, live EcosystemPill, and Predictive Cache / NAS Relay Insights UI)
-Current phase: Post-Phase 6 Desktop Blueprint UI (`feat/desktop-blueprint-ui`) — Phases 0–6, Hardening, Seamless Pairing & Engine Wiring merged (`#51`–`#61`).
+Updated: 2026-12-26 (Final Three-Musketeers polish: persistent relay cursors, circuit breaker deadline, NearbyPeerCard otherProfile handling)
+Current phase: Post-Phase 6 Polish (`fix/final-three-musketeers-polish`) — Phases 0–6, Hardening, Seamless Pairing, Engine Wiring & Desktop UI merged (`#51`–`#62`).
 
-Desktop Blueprint UI (2026-12-16, `feat/desktop-blueprint-ui`):
+Final Three-Musketeers Polish (2026-12-26, `fix/final-three-musketeers-polish`):
+- `ecosystem.rs`: persisted per-peer `relay:<peer>` cursors in SQLite `Journal` (eliminating redundant re-uploads/re-downloads and propagating relay errors) and aligned `library_updates` sort timestamp with `UpdatesScreen` fallback (`date_fetch || date_upload`).
+- `online.rs` / `state.rs`: added `host_circuit_until` 30s deadline checked before `slot` inspection (including `ExtHost::spawn` failures) so the circuit breaker stays open across consecutive calls.
+- `SyncScreen.tsx` / `LinkedDevices.tsx`: wired `KeepChoice` for `otherProfile` responses in `NearbyPeerCard`, bracketed IPv6 hosts, matched `alreadyLinked` by `peerDeviceId`, and added rollback in `ModeChoice` on error.
+
+Desktop Blueprint UI (2026-12-16, merged in `#62`):
 - Added dedicated chronological `UpdatesScreen` (`app/ui/src/screens/Updates/UpdatesScreen.tsx`) wired into `Shell` nav rail (`Ctrl+2`), `App`, and `CommandPalette`, with 1-click Read and predictor session recording.
 - Upgraded `EcosystemPill` to poll live `ecosystem_status` (`NAS · SMB` / `NAS · LAN` / `NAS · Remote` / `NAS · Offline` dot + active download count).
 - Added `PredictiveInsightsCard` to `SyncScreen` showing live hit-rate, Desktop/Mobile session split, platform divergence, top predicted series, plus 1-click *Sync via NAS Relay* (`relay_sync_now`) and *Clean Idle Cache* (`nas_evict_idle_now`).

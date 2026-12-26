@@ -86,27 +86,52 @@ pub fn client(state: &AppState) -> R<Client> {
             "The extension helper is being installed. Try again in a moment.",
         ));
     }
+    let now = crate::state::now_secs();
+    let open_until = state
+        .host_circuit_until
+        .load(std::sync::atomic::Ordering::Acquire);
+    if now < open_until {
+        return Err(CmdError::new(
+            "hostCrashed",
+            "The extension helper crashed twice in 30 seconds. Wait a moment or check Settings → Logs before retrying.",
+        ));
+    }
     if let Some(host) = slot.as_mut() {
         if host.is_alive() {
             return Ok(host.client().clone());
         }
-        // Single-restart circuit breaker: if ext-host crashed twice within 30s, stop looping.
-        let now = crate::state::now_secs();
+        // Single-restart circuit breaker: if ext-host crashed twice within 30s, open circuit for 30s.
         let prev = state
             .host_last_crash
             .swap(now, std::sync::atomic::Ordering::AcqRel);
         if prev > 0 && now.saturating_sub(prev) < 30 {
+            state
+                .host_circuit_until
+                .store(now.saturating_add(30), std::sync::atomic::Ordering::Release);
             *slot = None;
             return Err(CmdError::new(
                 "hostCrashed",
-                "The extension helper crashed twice in 30 seconds. Check Settings → Logs before retrying.",
+                "The extension helper crashed twice in 30 seconds. Wait a moment or check Settings → Logs before retrying.",
             ));
         }
         tracing::warn!("ext-host exited unexpectedly; attempting single automatic restart");
     }
     *slot = None;
     let cfg = host_config(state);
-    let host = blocking(|| ExtHost::spawn(&cfg))?;
+    let host = match blocking(|| ExtHost::spawn(&cfg)) {
+        Ok(h) => h,
+        Err(e) => {
+            let prev = state
+                .host_last_crash
+                .swap(now, std::sync::atomic::Ordering::AcqRel);
+            if prev > 0 && now.saturating_sub(prev) < 30 {
+                state
+                    .host_circuit_until
+                    .store(now.saturating_add(30), std::sync::atomic::Ordering::Release);
+            }
+            return Err(e.into());
+        }
+    };
     let client = host.client().clone();
     *slot = Some(host);
     drop(slot);
