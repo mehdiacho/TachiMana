@@ -8,6 +8,7 @@ import { ReaderScreen } from "./screens/Reader/ReaderScreen";
 import { RecentsScreen } from "./screens/Recents/RecentsScreen";
 import { SettingsScreen } from "./screens/Settings/SettingsScreen";
 import { SyncScreen } from "./screens/Sync/SyncScreen";
+import { UpdatesScreen } from "./screens/Updates/UpdatesScreen";
 import { useDownloads } from "./store/downloads";
 import { readsInPane, useUi } from "./store/ui";
 
@@ -30,6 +31,7 @@ export function App() {
       {(cls) => (
         <>
           {screen === "library" && <LibraryScreen cls={cls} />}
+          {screen === "updates" && <UpdatesScreen />}
           {screen === "recents" && <RecentsScreen />}
           {screen === "browse" && <BrowseScreen cls={cls} />}
           {screen === "downloads" && <DownloadsScreen />}

@@ -68,17 +68,18 @@ export function CommandPalette() {
   }, [open]);
 
   const commands = useMemo<PaletteCommand[]>(() => {
-    const go = (screen: "library" | "recents" | "browse" | "downloads" | "sync" | "settings") => () => {
+    const go = (screen: "library" | "updates" | "recents" | "browse" | "downloads" | "sync" | "settings") => () => {
       closeReader();
       setScreen(screen);
       setOpen(false);
     };
     const base: PaletteCommand[] = [
       { id: "nav-library", label: "Library", group: "Navigate", hint: "Ctrl+1", run: go("library") },
-      { id: "nav-recents", label: "Recents & History", group: "Navigate", hint: "Ctrl+2", run: go("recents") },
-      { id: "nav-browse", label: "Browse & Extensions", group: "Navigate", hint: "Ctrl+3", run: go("browse") },
-      { id: "nav-downloads", label: "Downloads & Queue", group: "Navigate", hint: "Ctrl+4", run: go("downloads") },
-      { id: "nav-sync", label: "Sync & Linked Devices", group: "Navigate", hint: "Ctrl+5", run: go("sync") },
+      { id: "nav-updates", label: "Chapter Updates", group: "Navigate", hint: "Ctrl+2", run: go("updates") },
+      { id: "nav-recents", label: "Recents & History", group: "Navigate", hint: "Ctrl+3", run: go("recents") },
+      { id: "nav-browse", label: "Browse & Extensions", group: "Navigate", hint: "Ctrl+4", run: go("browse") },
+      { id: "nav-downloads", label: "Downloads & Queue", group: "Navigate", hint: "Ctrl+5", run: go("downloads") },
+      { id: "nav-sync", label: "Sync & Linked Devices", group: "Navigate", hint: "Ctrl+6", run: go("sync") },
       { id: "nav-settings", label: "Settings", group: "Navigate", hint: "Ctrl+,", run: go("settings") },
       {
         id: "eco-help",

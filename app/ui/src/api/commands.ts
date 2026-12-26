@@ -225,7 +225,84 @@ export const api = {
   /** Opens a file dialog; null when cancelled. */
   helperInstallFile: () => call<HelperStatusDto | null>("helper_install_file"),
   helperDownload: () => call<HelperStatusDto>("helper_download"),
+
+  // Phase 1–6 Ecosystem engines: live status, Idle TTL, pinning, predictor, relay, outbox, WoL, updates.
+  ecosystemStatus: () => call<EcosystemStatusDto>("ecosystem_status"),
+  nasEvictIdleNow: () => call<EvictionReportDto>("nas_evict_idle_now"),
+  nasPinSeries: (sourceDir: string, mangaDir: string) => call<boolean>("nas_pin_series", { sourceDir, mangaDir }),
+  nasUnpinSeries: (sourceDir: string, mangaDir: string) => call<boolean>("nas_unpin_series", { sourceDir, mangaDir }),
+  nasIsSeriesPinned: (sourceDir: string, mangaDir: string) => call<boolean>("nas_is_series_pinned", { sourceDir, mangaDir }),
+  predictRecordOpen: (mangaKey: string, chapterUrl?: string, chapterReleasedAt?: number) =>
+    call<void>("predict_record_open", { mangaKey, chapterUrl, chapterReleasedAt }),
+  predictInsights: (limit?: number) => call<PredictorInsightsDto>("predict_insights", { limit }),
+  relaySyncNow: () => call<RelaySyncSummaryDto>("relay_sync_now"),
+  routerDrainOutbox: () => call<PendingJobDto[]>("router_drain_outbox"),
+  wolWakeDevice: (mac: string) => call<void>("wol_wake_device", { mac }),
+  libraryUpdates: (limit?: number) => call<LibraryUpdateItemDto[]>("library_updates", { limit }),
 };
+
+export interface EcosystemStatusDto {
+  endpointMode: "lan" | "remote" | "offline";
+  nasEnabled: boolean;
+  localMountActive: boolean;
+  linkedDevices: number;
+  activeDownloads: number;
+  predictorHitRate: number;
+  predictorTotalOpens: number;
+}
+
+export interface EvictionReportDto {
+  evictedFiles: number;
+  freedBytes: number;
+  skippedPinned: number;
+  skippedRecent: number;
+  skippedUnverified: number;
+}
+
+export interface PredictedSeriesDto {
+  mangaKey: string;
+  score: number;
+}
+
+export interface PredictorInsightsDto {
+  totalOpens: number;
+  cacheHits: number;
+  hitRate: number;
+  mobileSessions: number;
+  desktopSessions: number;
+  platformDivergence: number;
+  topSeries: PredictedSeriesDto[];
+}
+
+export interface RelaySyncSummaryDto {
+  peersSynced: number;
+  segmentsRead: number;
+  entriesApplied: number;
+}
+
+export interface PendingJobDto {
+  id: string;
+  sourceId: number;
+  mangaUrl: string;
+  mangaTitle: string;
+  chapterUrl: string;
+  chapterName: string;
+  requestedBy: string;
+  queuedAt: number;
+}
+
+export interface LibraryUpdateItemDto {
+  mangaId: number;
+  mangaTitle: string;
+  sourceId: number;
+  chapterId: number;
+  chapterName: string;
+  chapterNumber: number;
+  scanlator: string | null;
+  read: boolean;
+  dateUpload: number;
+  dateFetch: number;
+}
 
 export type { LibraryUpdateDto };
 export type BrowseMode = "popular" | "latest" | "search";
