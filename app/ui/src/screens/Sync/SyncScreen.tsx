@@ -4,6 +4,7 @@ import { ChevronDown, ChevronUp, Laptop, Link2, Plus, RefreshCw, Save, Smartphon
 import { useState } from "react";
 import { api } from "../../api/commands";
 import { queryClient, keys, useLinks, useSyncStatus } from "../../api/queries";
+import { PredictiveInsightsCard } from "../../components/PredictiveInsightsCard";
 import { ErrorState, Loading, OutlinedButton, PrimaryButton, TextButton } from "../../components/ui";
 import type { CmdError } from "../../gen/CmdError";
 import type { PeerDto } from "../../gen/PeerDto";
@@ -228,6 +229,9 @@ export function SyncScreen() {
             {r.summary.chaptersUpdated > 0 && <div className={st.rowDesc}>{r.summary.chaptersUpdated} chapters' progress merged</div>}
           </div>
         )}
+
+        <div className={st.section}>NAS &amp; Predictive Cache</div>
+        <PredictiveInsightsCard />
 
         <div className={st.section}>Backup &amp; Restore</div>
         <RestoreBackup disabled={backupBusy !== null || busy} />

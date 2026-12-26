@@ -1,17 +1,46 @@
+import { useQuery } from "@tanstack/react-query";
 import { HardDrive, RefreshCw } from "lucide-react";
+import { api } from "../api/commands";
 import { useDownloads } from "../store/downloads";
 import { useUi } from "../store/ui";
 
 /**
  * Calm, hairline-bordered Titlebar Ecosystem Status Pill (blueprint §7):
- * shows active download count and provides one-click access to Sync / Downloads.
+ * polls live backend EndpointMode (LAN / SMB / Remote / Offline) + active downloads
+ * and provides one-click access to Sync / Downloads.
  */
 export function EcosystemPill() {
   const jobs = useDownloads((d) => d.jobs);
   const setScreen = useUi((u) => u.setScreen);
   const closeReader = useUi((u) => u.closeReader);
 
+  const status = useQuery({
+    queryKey: ["ecosystem-status"],
+    queryFn: () => api.ecosystemStatus(),
+    refetchInterval: 15_000,
+    retry: false,
+  });
+
   const activeCount = jobs.filter((j) => j.status === "QUEUED" || j.status === "DOWNLOADING").length;
+  const eco = status.data;
+
+  const dotColor = !eco || !eco.nasEnabled
+    ? "var(--tm-color-on-background-med)"
+    : eco.endpointMode === "lan"
+      ? "#34d399"
+      : eco.endpointMode === "remote"
+        ? "#fbbf24"
+        : "#f87171";
+
+  const modeLabel = !eco || !eco.nasEnabled
+    ? "NAS"
+    : eco.localMountActive
+      ? "NAS · SMB"
+      : eco.endpointMode === "lan"
+        ? "NAS · LAN"
+        : eco.endpointMode === "remote"
+          ? "NAS · Remote"
+          : "NAS · Offline";
 
   return (
     <button
@@ -37,8 +66,18 @@ export function EcosystemPill() {
         cursor: "pointer",
       }}
     >
+      <span
+        style={{
+          width: 6,
+          height: 6,
+          borderRadius: "50%",
+          background: dotColor,
+          flex: "none",
+        }}
+        aria-hidden
+      />
       <HardDrive size={12} />
-      <span>NAS</span>
+      <span>{modeLabel}</span>
       {activeCount > 0 && (
         <>
           <span style={{ opacity: 0.35 }}>·</span>

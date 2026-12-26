@@ -2,7 +2,7 @@
 import { create } from "zustand";
 import { isBoolean, readPref, writePref } from "../lib/prefs";
 
-export type Screen = "library" | "recents" | "browse" | "downloads" | "sync" | "settings";
+export type Screen = "library" | "updates" | "recents" | "browse" | "downloads" | "sync" | "settings";
 
 export interface ReaderTarget {
   mangaId: number;

@@ -2,6 +2,7 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   ArrowDownToLine,
+  Bell,
   Compass,
   History,
   Library,
@@ -55,6 +56,7 @@ function TitleBar() {
 
 const ITEMS: { id: Screen; label: string; icon: LucideIcon }[] = [
   { id: "library", label: "Library", icon: Library },
+  { id: "updates", label: "Updates", icon: Bell },
   { id: "recents", label: "Recents", icon: History },
   { id: "browse", label: "Browse", icon: Compass },
   { id: "downloads", label: "Downloads", icon: ArrowDownToLine },

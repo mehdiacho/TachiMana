@@ -1,8 +1,13 @@
 # Rust port status
-Updated: 2026-12-16 (Wired Phase 1–6 Rust engines, circuit breaker, tray sync, and ecosystem Tauri commands)
-Current phase: Post-Phase 6 Engine Wiring (`feat/engine-wiring-and-tray`) — Phases 0–6, Hardening & Seamless Pairing UX merged (`#51`–`#60`).
+Updated: 2026-12-16 (Dedicated Updates screen, live EcosystemPill, and Predictive Cache / NAS Relay Insights UI)
+Current phase: Post-Phase 6 Desktop Blueprint UI (`feat/desktop-blueprint-ui`) — Phases 0–6, Hardening, Seamless Pairing & Engine Wiring merged (`#51`–`#61`).
 
-Engine Wiring & Tray Upgrades (2026-12-16, `feat/engine-wiring-and-tray`):
+Desktop Blueprint UI (2026-12-16, `feat/desktop-blueprint-ui`):
+- Added dedicated chronological `UpdatesScreen` (`app/ui/src/screens/Updates/UpdatesScreen.tsx`) wired into `Shell` nav rail (`Ctrl+2`), `App`, and `CommandPalette`, with 1-click Read and predictor session recording.
+- Upgraded `EcosystemPill` to poll live `ecosystem_status` (`NAS · SMB` / `NAS · LAN` / `NAS · Remote` / `NAS · Offline` dot + active download count).
+- Added `PredictiveInsightsCard` to `SyncScreen` showing live hit-rate, Desktop/Mobile session split, platform divergence, top predicted series, plus 1-click *Sync via NAS Relay* (`relay_sync_now`) and *Clean Idle Cache* (`nas_evict_idle_now`).
+
+Engine Wiring & Tray Upgrades (2026-12-16, merged in `#61`):
 - Added `app/src-tauri/src/ecosystem.rs` wiring `ecosystem_status`, `nas_evict_idle_now`, `nas_pin_series`/`nas_unpin_series`/`nas_is_series_pinned`, `predict_record_open`/`predict_insights` (`OnlineReadingPredictor`), `relay_sync_now` (`tm-sync::relay`), `router_drain_outbox` (`tm-router::PendingOutbox`), `wol_wake_device` (`tm-router::wol`), and `library_updates` chronological feed.
 - Added single-restart `tm-exthost` circuit breaker in `online.rs` (stops respawn loop if helper crashes twice within 30s).
 - Upgraded `tray.rs` *Sync Now* menu handler to nudge real Rust LAN sync (`state.sync.changes.nudge()`) + NAS uploads directly in Rust even when the WebView is closed.
