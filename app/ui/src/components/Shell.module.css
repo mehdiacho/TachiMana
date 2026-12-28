@@ -110,6 +110,17 @@
 .railItem[data-active="true"] .railCapsule {
   background: var(--tm-color-accent-active);
 }
+:root[data-theme="ONE_UI_9"] .railCapsule,
+:root[data-theme="ONE_UI_9_LIGHT"] .railCapsule {
+  border-radius: var(--tm-radius-pill);
+  width: 54px;
+  height: 30px;
+}
+:root[data-theme="ONE_UI_9"] .rail,
+:root[data-theme="ONE_UI_9_LIGHT"] .rail {
+  background: var(--tm-color-surface);
+  border-right-color: var(--tm-border-rim);
+}
 :root[data-theme="INK_VERMILION"] .railCapsule {
   background: transparent !important;
 }

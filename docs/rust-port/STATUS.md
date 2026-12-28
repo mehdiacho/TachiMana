@@ -1,6 +1,10 @@
 # Rust port status
-Updated: 2026-12-26 (Final Three-Musketeers polish: persistent relay cursors, circuit breaker deadline, NearbyPeerCard otherProfile handling)
-Current phase: Post-Phase 6 Polish (`fix/final-three-musketeers-polish`) — Phases 0–6, Hardening, Seamless Pairing, Engine Wiring & Desktop UI merged (`#51`–`#62`).
+Updated: 2026-12-29 (One UI 9 design language: `ONE_UI_9` / `ONE_UI_9_LIGHT` themes, frosted glass Command Palette, Ecosystem Pill & Reader HUD)
+Current phase: Post-Phase 6 Polish (`feat/one-ui-9-design`) — Phases 0–6, Hardening, Seamless Pairing, Engine Wiring, Desktop UI & Final Polish merged (`#51`–`#63`).
+
+One UI 9 Design Pass (2026-12-29, `feat/one-ui-9-design`):
+- Added `ONE_UI_9` (Charcoal Glass Depth + squircle geometry, new default in `tm-core::settings`) and `ONE_UI_9_LIGHT` (Frosted Porcelain) themes to `tokens.css`, `SettingsScreen.tsx` (alongside `OLED_BLACK`), and `CommandPalette.tsx`.
+- Upgraded `CommandPalette`, `EcosystemPill`, `Shell` nav rail capsules, and `Reader` top HUD bar with frosted glass (`--tm-surface-glass` + `--tm-glass-blur`), subtle luminance rim borders, and pill/squircle geometry.
 
 Final Three-Musketeers Polish (2026-12-26, `fix/final-three-musketeers-polish`):
 - `ecosystem.rs`: persisted per-peer `relay:<peer>` cursors in SQLite `Journal` (eliminating redundant re-uploads/re-downloads and propagating relay errors) and aligned `library_updates` sort timestamp with `UpdatesScreen` fallback (`date_fetch || date_upload`).

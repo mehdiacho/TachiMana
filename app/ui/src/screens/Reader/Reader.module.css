@@ -14,8 +14,10 @@
   align-items: center;
   gap: var(--tm-space-xs);
   padding: 0 var(--tm-space-md) 0 var(--tm-space-xs);
-  background: var(--tm-color-titlebar);
-  border-bottom: var(--tm-hairline) solid var(--tm-color-divider);
+  background: var(--tm-surface-glass, var(--tm-color-titlebar));
+  backdrop-filter: var(--tm-glass-blur, none);
+  -webkit-backdrop-filter: var(--tm-glass-blur, none);
+  border-bottom: var(--tm-hairline) solid var(--tm-border-rim, var(--tm-color-divider));
 }
 .titles {
   flex: 1;
