@@ -264,7 +264,7 @@ fn default_string(key: &str) -> &'static str {
     match key {
         keys::READER_FIT => "FIT_SCREEN",
         keys::LIBRARY_SORT => "TITLE",
-        keys::THEME => "YOKAI_DARK",
+        keys::THEME => "ONE_UI_9",
         keys::REMOTE_ROLE => "mirror",
         _ => "",
     }

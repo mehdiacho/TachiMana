@@ -19,6 +19,9 @@ import { NasSection } from "./NasSection";
 import s from "./Settings.module.css";
 
 export const THEMES = [
+  { id: "ONE_UI_9", name: "One UI 9", bg: "#0E0F12", surface: "#181A1F", accent: "#4E8BFF", fg: "#F4F6FA" },
+  { id: "ONE_UI_9_LIGHT", name: "One UI 9 Light", bg: "#F3F5F9", surface: "#FFFFFF", accent: "#2563EB", fg: "#0F172A" },
+  { id: "OLED_BLACK", name: "OLED Black", bg: "#000000", surface: "#0A0A0C", accent: "#3B9EFF", fg: "#F5F5F7" },
   { id: "YOKAI_DARK", name: "Yokai Dark", bg: "#1C1C1D", surface: "#202125", accent: "#3399FF", fg: "#FFFFFF" },
   { id: "YOKAI_LIGHT", name: "Yokai Light", bg: "#FAFAFA", surface: "#E5ECF4", accent: "#2979FF", fg: "#000000" },
   { id: "MIDNIGHT", name: "Midnight", bg: "#0E1418", surface: "#182028", accent: "#78BCFF", fg: "#E8EEF4" },

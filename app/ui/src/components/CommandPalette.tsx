@@ -92,6 +92,26 @@ export function CommandPalette() {
         },
       },
       {
+        id: "theme-oneui9",
+        label: "Theme: One UI 9 (Dark Glass)",
+        group: "Theme",
+        keywords: "one ui 9 samsung glass dark",
+        run: () => {
+          saveSettings.mutate({ theme: "ONE_UI_9" });
+          setOpen(false);
+        },
+      },
+      {
+        id: "theme-oneui9-light",
+        label: "Theme: One UI 9 Light",
+        group: "Theme",
+        keywords: "one ui 9 samsung glass light porcelain",
+        run: () => {
+          saveSettings.mutate({ theme: "ONE_UI_9_LIGHT" });
+          setOpen(false);
+        },
+      },
+      {
         id: "theme-dark",
         label: "Theme: Archival Dark",
         group: "Theme",
@@ -162,10 +182,13 @@ export function CommandPalette() {
           style={{
             width: 460,
             maxWidth: "92vw",
-            background: "var(--tm-color-surface)",
-            border: "1px solid var(--tm-color-outline-faint)",
-            borderRadius: "var(--tm-radius-lg)",
-            padding: "16px 20px",
+            background: "var(--tm-surface-glass, var(--tm-color-surface))",
+            backdropFilter: "var(--tm-glass-blur, none)",
+            WebkitBackdropFilter: "var(--tm-glass-blur, none)",
+            border: "1px solid var(--tm-border-rim, var(--tm-color-outline-faint))",
+            borderRadius: "var(--tm-radius-xl)",
+            boxShadow: "var(--tm-shadow-modal)",
+            padding: "18px 22px",
           }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 12 }}>
@@ -212,9 +235,12 @@ export function CommandPalette() {
         style={{
           width: 540,
           maxWidth: "92vw",
-          background: "var(--tm-color-surface)",
-          border: "1px solid var(--tm-color-outline-faint)",
-          borderRadius: "var(--tm-radius-lg)",
+          background: "var(--tm-surface-glass, var(--tm-color-surface))",
+          backdropFilter: "var(--tm-glass-blur, none)",
+          WebkitBackdropFilter: "var(--tm-glass-blur, none)",
+          border: "1px solid var(--tm-border-rim, var(--tm-color-outline-faint))",
+          borderRadius: "var(--tm-radius-xl)",
+          boxShadow: "var(--tm-shadow-modal)",
           overflow: "hidden",
         }}
       >
