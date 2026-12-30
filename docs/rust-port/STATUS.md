@@ -1,6 +1,10 @@
 # Rust port status
-Updated: 2026-12-30 (Separate Book categories via migration `31.sqm` + 1-tap Import Books file picker & drag-and-drop)
-Current phase: Post-Phase 6 Polish (`feat/book-categories-and-import`) — Phases 0–6, Ebook Reader & Deep One UI 9 merged (`#51`–`#65`).
+Updated: 2026-12-30 (Multi-address NAS failover UI + EPUB DRM false-positive removal)
+Current phase: Post-Phase 6 Polish (`feat/multi-nas-addresses`) — Phases 0–6, Ebook Reader, Deep One UI 9, Book Categories & Import merged (`#51`–`#66`).
+
+Multi-Address NAS Failover & EPUB Fix (2026-12-30, `feat/multi-nas-addresses`):
+- Exposed External / Tailscale fallback NAS address fields (`fallbackHost`, `fallbackPort`, `fallbackUseHttps`, `fallbackFolder`) in `NasSettingsDto`, `NasSettingsPatch`, `nas.rs`, and `NasSection.tsx` so desktop automatically fails over between Home LAN and external networks.
+- Removed the overly aggressive `META-INF/encryption.xml` rejection in `tm-ebook/src/epub.rs` to eliminate DRM false positives on font-obfuscated retail EPUBs.
 
 Separate Book Categories & 1-Tap Book Import (2026-12-30, `feat/book-categories-and-import`):
 - Added SQLite migration `31.sqm` (`categories.media_type`, default `0` = Manga, `1` = Books), `tm-db::create_category_with_media`, `tm-backup` tag `101` round-trip, and `CategoryDto.mediaType`.

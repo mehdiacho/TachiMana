@@ -27,15 +27,40 @@ interface Draft {
   port: string;
   useHttps: boolean;
   folder: string;
+  fallbackHost: string;
+  fallbackPort: string;
+  fallbackUseHttps: boolean;
+  fallbackFolder: string;
   username: string;
   /** Empty means "keep the saved password". */
   password: string;
 }
 
-const draftOf = (n: NasSettingsDto): Draft => ({ host: n.host, port: n.port, useHttps: n.useHttps, folder: n.folder, username: n.username, password: "" });
+const draftOf = (n: NasSettingsDto): Draft => ({
+  host: n.host,
+  port: n.port,
+  useHttps: n.useHttps,
+  folder: n.folder,
+  fallbackHost: n.fallbackHost ?? "",
+  fallbackPort: n.fallbackPort ?? "",
+  fallbackUseHttps: n.fallbackUseHttps ?? true,
+  fallbackFolder: n.fallbackFolder ?? "",
+  username: n.username,
+  password: "",
+});
 
 function patchOf(d: Draft): NasSettingsPatch {
-  const p: NasSettingsPatch = { host: d.host.trim(), port: d.port.trim(), useHttps: d.useHttps, folder: d.folder.trim(), username: d.username };
+  const p: NasSettingsPatch = {
+    host: d.host.trim(),
+    port: d.port.trim(),
+    useHttps: d.useHttps,
+    folder: d.folder.trim(),
+    fallbackHost: d.fallbackHost.trim(),
+    fallbackPort: d.fallbackPort.trim(),
+    fallbackUseHttps: d.fallbackUseHttps,
+    fallbackFolder: d.fallbackFolder.trim(),
+    username: d.username,
+  };
   if (d.password) p.password = d.password;
   return p;
 }
@@ -122,14 +147,26 @@ export function NasSection() {
         {n.enabled && (
           <div className={s.nas}>
             <div className={s.grid}>
-              {field("Address", "host", { placeholder: "nas.local or 192.168.0.2" })}
-              {field("Port", "port", { placeholder: "Default", inputMode: "numeric", maxLength: 5 })}
-              {field("Folder", "folder", { placeholder: "manga" })}
+              {field("Primary Address (Home LAN)", "host", { placeholder: "192.168.0.2" })}
+              {field("Port", "port", { placeholder: "25601", inputMode: "numeric", maxLength: 5 })}
+              {field("Folder", "folder", { placeholder: "stablemanga" })}
               {field("Username", "username", { autoComplete: "off" })}
               {field("Password", "password", { type: "password", autoComplete: "new-password", placeholder: n.passwordSet ? "Saved (type to change)" : "" })}
               <label className={s.field}>
-                <span className={s.fieldLabel}>Secure connection (HTTPS)</span>
+                <span className={s.fieldLabel}>Primary uses HTTPS</span>
                 <Toggle label="HTTPS" checked={draft.useHttps} onChange={(v) => edit({ useHttps: v })} />
+              </label>
+            </div>
+            <div className={s.fieldLabel} style={{ marginTop: 12, fontWeight: 600 }}>
+              External / Remote Address (auto-failover when away from home Wi-Fi)
+            </div>
+            <div className={s.grid}>
+              {field("External / Tailscale Address", "fallbackHost", { placeholder: "100.x.x.x or nas.example.com" })}
+              {field("External Port", "fallbackPort", { placeholder: "25601 or 443", inputMode: "numeric", maxLength: 5 })}
+              {field("External Folder (optional)", "fallbackFolder", { placeholder: "Same as primary" })}
+              <label className={s.field}>
+                <span className={s.fieldLabel}>External uses HTTPS</span>
+                <Toggle label="External HTTPS" checked={draft.fallbackUseHttps} onChange={(v) => edit({ fallbackUseHttps: v })} />
               </label>
             </div>
             <div className={s.fieldLabel}>{n.url ? `Saved address: ${n.url}` : "No address saved yet."}</div>
