@@ -678,18 +678,21 @@ impl Db {
     }
 
     /// Create a category, or return the id of an existing one with the same name
-    /// (case-insensitive; names are the cross-app key). `None` for a blank name.
+    /// (case-insensitive within the same media_type). `None` for a blank name.
     pub fn create_category(&self, name: &str) -> Result<Option<i64>> {
+        self.create_category_with_media(name, crate::media_type::MANGA)
+    }
+
+    pub fn create_category_with_media(&self, name: &str, media_type: i64) -> Result<Option<i64>> {
         let name = name.trim();
         if name.is_empty() {
             return Ok(None);
         }
         self.write(|c| {
             let cats = categories_sorted(c)?;
-            if let Some(ex) = cats
-                .iter()
-                .find(|k| k.name.to_lowercase() == name.to_lowercase())
-            {
+            if let Some(ex) = cats.iter().find(|k| {
+                k.media_type == media_type && k.name.to_lowercase() == name.to_lowercase()
+            }) {
                 return Ok(Some(ex.id));
             }
             let next = cats
@@ -699,7 +702,13 @@ impl Db {
                 .map_or(0, |m| m.saturating_add(1));
             c.execute(
                 q("categories", "insert")?,
-                named_params! {":name": name, ":sort": next, ":flags": 0i64, ":mangaOrder": ""},
+                named_params! {
+                    ":name": name,
+                    ":sort": next,
+                    ":flags": 0i64,
+                    ":mangaOrder": "",
+                    ":mediaType": media_type
+                },
             )?;
             Ok(Some(c.last_insert_rowid()))
         })

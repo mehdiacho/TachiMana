@@ -105,6 +105,8 @@ pub struct CategoryDto {
     pub name: String,
     #[ts(type = "number")]
     pub sort: i64,
+    #[ts(type = "number")]
+    pub media_type: i64,
 }
 
 impl From<&tm_db::Category> for CategoryDto {
@@ -113,6 +115,7 @@ impl From<&tm_db::Category> for CategoryDto {
             id: c.id,
             name: c.name.clone(),
             sort: c.sort,
+            media_type: c.media_type,
         }
     }
 }

@@ -104,7 +104,7 @@ export const api = {
   library: () => call<LibraryEntryDto[]>("library"),
   recents: () => call<RecentDto[]>("recents"),
   categories: () => call<CategoryDto[]>("categories"),
-  categoryCreate: (name: string) => call<number | null>("category_create", { name }),
+  categoryCreate: (name: string, mediaType?: number) => call<number | null>("category_create", { name, mediaType: mediaType ?? 0 }),
   categoryRename: (id: number, name: string) => call<void>("category_rename", { id, name }),
   categoryDelete: (id: number) => call<void>("category_delete", { id }),
   categoryMove: (id: number, up: boolean) => call<void>("category_move", { id, up }),
@@ -112,6 +112,8 @@ export const api = {
     call<void>("manga_set_categories", { mangaId, ids }),
   mangaDetail: (id: number) => call<MangaDetailDto>("manga_detail", { id }),
   rescanLocal: () => call<ImportResultDto>("rescan_local"),
+  importBooks: () => call<ImportResultDto | null>("import_books"),
+  importBookPaths: (paths: string[]) => call<ImportResultDto>("import_book_paths", { paths }),
   setViewer: (mangaId: number, viewer: number) => call<void>("set_viewer", { mangaId, viewer }),
   chapterPages: (chapterId: number) => call<ChapterPagesDto>("chapter_pages", { chapterId }),
   saveProgress: (chapterId: number, page: number, total: number) =>

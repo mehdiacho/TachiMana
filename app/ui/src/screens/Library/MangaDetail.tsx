@@ -85,10 +85,11 @@ const INFO_MIN = 260;
 
 const STATUS = ["Unknown", "Ongoing", "Completed", "Licensed", "Publishing finished", "Cancelled", "On hiatus"];
 
-function CategoryMenu({ mangaId, current }: { mangaId: number; current: number[] }) {
+function CategoryMenu({ mangaId, mediaType, current }: { mangaId: number; mediaType: number; current: number[] }) {
   const cats = useCategories();
   const invalidate = useLibraryInvalidate();
   const qc = useQueryClient();
+  const scoped = (cats.data ?? []).filter((c) => (c.mediaType ?? 0) === mediaType);
   const toggle = async (id: number) => {
     const next = current.includes(id) ? current.filter((c) => c !== id) : [...current, id];
     // Tick it now; the write follows.
@@ -110,8 +111,12 @@ function CategoryMenu({ mangaId, current }: { mangaId: number; current: number[]
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Content className={s.menu} align="start" sideOffset={4}>
-          {(cats.data ?? []).length === 0 && <div className={s.menuLabel}>No categories yet. Add them from the library.</div>}
-          {(cats.data ?? []).map((c) => (
+          {scoped.length === 0 && (
+            <div className={s.menuLabel}>
+              {mediaType === 1 ? "No book categories yet. Add them from the library." : "No categories yet. Add them from the library."}
+            </div>
+          )}
+          {scoped.map((c) => (
             <Menu.CheckboxItem
               key={c.id}
               className={s.menuItem}
@@ -714,7 +719,7 @@ export function MangaDetail({ mangaId, cls, stacked }: { mangaId: number; cls: W
         )}
         <div className={s.actions}>
           {!manga.isLocal && <OnlineActions mangaId={manga.id} favorite={manga.favorite} onError={setError} />}
-          {(manga.isLocal || manga.favorite) && <CategoryMenu mangaId={manga.id} current={categoryIds} />}
+          {(manga.isLocal || manga.favorite) && <CategoryMenu mangaId={manga.id} mediaType={manga.mediaType ?? 0} current={categoryIds} />}
           {!isBook && <TrackButton mangaId={manga.id} title={manga.title} />}
           {isBook && hasEpubChapter && (
             <OutlinedButton

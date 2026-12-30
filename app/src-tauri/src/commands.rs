@@ -164,13 +164,126 @@ fn clean_name(name: &str) -> R<String> {
 }
 
 #[tauri::command]
-pub fn category_create(state: State<'_, AppState>, name: String) -> R<Option<i64>> {
+pub fn category_create(
+    state: State<'_, AppState>,
+    name: String,
+    media_type: Option<i64>,
+) -> R<Option<i64>> {
     let n = clean_name(&name)?;
-    let id = state.db.create_category(&n)?;
+    let mt = media_type.unwrap_or(tm_db::media_type::MANGA);
+    let id = state.db.create_category_with_media(&n, mt)?;
     if id.is_some() {
         crate::changes::category_order(&state, id);
     }
     Ok(id)
+}
+
+fn copy_book_files_into_local(
+    local_dir: &std::path::Path,
+    paths: &[std::path::PathBuf],
+) -> R<usize> {
+    std::fs::create_dir_all(local_dir)
+        .map_err(|e| CmdError::new("io", format!("Couldn't create the local folder: {e}")))?;
+    let mut copied = 0usize;
+    for src in paths {
+        if !src.is_file() {
+            continue;
+        }
+        let Some(raw_name) = src.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !tm_archive::is_ebook(raw_name) {
+            continue;
+        }
+        let target_name = deduplicate_local_name(local_dir, raw_name);
+        let dst = local_dir.join(&target_name);
+        std::fs::copy(src, &dst)
+            .map_err(|e| CmdError::new("io", format!("Couldn't copy {raw_name}: {e}")))?;
+        copied += 1;
+    }
+    Ok(copied)
+}
+
+fn deduplicate_local_name(dir: &std::path::Path, name: &str) -> String {
+    if !dir.join(name).exists() {
+        return name.to_owned();
+    }
+    let lower = name.to_ascii_lowercase();
+    let (stem, ext) = if lower.ends_with(".fb2.zip") && name.len() > 8 {
+        (&name[..name.len() - 8], &name[name.len() - 8..])
+    } else if let Some(dot) = name.rfind('.') {
+        if dot > 0 {
+            (&name[..dot], &name[dot..])
+        } else {
+            (name, "")
+        }
+    } else {
+        (name, "")
+    };
+    for i in 1..1000 {
+        let cand = format!("{stem} ({i}){ext}");
+        if !dir.join(&cand).exists() {
+            return cand;
+        }
+    }
+    format!(
+        "{stem}_{}{ext}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis())
+    )
+}
+
+#[tauri::command]
+pub async fn import_books(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> R<Option<ImportResultDto>> {
+    use tauri_plugin_dialog::DialogExt;
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Import books")
+        .add_filter(
+            "Ebooks",
+            &["epub", "pdf", "fb2", "zip", "mobi", "azw3", "txt"],
+        )
+        .blocking_pick_files();
+    let Some(files) = picked else {
+        return Ok(None);
+    };
+    let paths: Vec<std::path::PathBuf> = files
+        .into_iter()
+        .filter_map(|f| f.into_path().ok())
+        .collect();
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let local_dir = state.paths.local_library_dir();
+    let copied = copy_book_files_into_local(&local_dir, &paths)?;
+    if copied == 0 {
+        return Err(CmdError::new(
+            "invalid",
+            "No supported ebook files selected (EPUB, PDF, FB2, MOBI, AZW3, TXT).",
+        ));
+    }
+    let res = tm_local::scan(&state.db, &local_dir)?;
+    Ok(Some(res.into()))
+}
+
+#[tauri::command]
+pub fn import_book_paths(state: State<'_, AppState>, paths: Vec<String>) -> R<ImportResultDto> {
+    let pb: Vec<std::path::PathBuf> = paths.into_iter().map(std::path::PathBuf::from).collect();
+    let local_dir = state.paths.local_library_dir();
+    let copied = copy_book_files_into_local(&local_dir, &pb)?;
+    if copied == 0 {
+        return Err(CmdError::new(
+            "invalid",
+            "No supported ebook files dropped (EPUB, PDF, FB2, MOBI, AZW3, TXT).",
+        ));
+    }
+    let res = tm_local::scan(&state.db, &local_dir)?;
+    Ok(res.into())
 }
 
 #[tauri::command]

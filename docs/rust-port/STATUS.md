@@ -1,6 +1,11 @@
 # Rust port status
-Updated: 2026-12-30 (Built-in ebook reader (`tm-ebook`, `EbookReader`, `PdfReader`), unified library (`All`/`Manga`/`Books`), and deep One UI 9 overhaul)
-Current phase: Post-Phase 6 Polish (`feat/ebook-reader-oneui9`) — Phases 0–6, Hardening, Seamless Pairing, Engine Wiring, Desktop UI, One UI 9 Pass 1 & Final Polish merged (`#51`–`#64`).
+Updated: 2026-12-30 (Separate Book categories via migration `31.sqm` + 1-tap Import Books file picker & drag-and-drop)
+Current phase: Post-Phase 6 Polish (`feat/book-categories-and-import`) — Phases 0–6, Ebook Reader & Deep One UI 9 merged (`#51`–`#65`).
+
+Separate Book Categories & 1-Tap Book Import (2026-12-30, `feat/book-categories-and-import`):
+- Added SQLite migration `31.sqm` (`categories.media_type`, default `0` = Manga, `1` = Books), `tm-db::create_category_with_media`, `tm-backup` tag `101` round-trip, and `CategoryDto.mediaType`.
+- Scoped `CategoryBar`, `CategoryEditor` (Manga | Books switcher), and `MangaDetail` category picker by `mediaType` so Books have completely independent categories from Manga.
+- Added `import_books` (native multi-file picker) and `import_book_paths` (drag-and-drop onto Library) commands + toolbar & empty-state Import Books buttons.
 
 Built-in Ebook Reader, Unified Library & Deep One UI 9 Overhaul (2026-12-30, `feat/ebook-reader-oneui9`):
 - Added `app/crates/tm-ebook` supporting reflowable EPUB, PDF, FB2/FB2.ZIP, MOBI/AZW3 (KF8), and TXT with HTML sanitization, DRM/zip-slip guards, full-text search, and shared test fixtures (`tests/fixtures/ebooks/`).

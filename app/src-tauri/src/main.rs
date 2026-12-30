@@ -139,6 +139,8 @@ fn main() {
             commands::manga_set_categories,
             commands::manga_detail,
             commands::rescan_local,
+            commands::import_books,
+            commands::import_book_paths,
             commands::set_viewer,
             commands::chapter_pages,
             commands::save_progress,

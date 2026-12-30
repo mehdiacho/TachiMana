@@ -33,8 +33,8 @@ fn fresh_database_has_kotlin_schema_version() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 31);
-    assert_eq!(SCHEMA_VERSION, 31);
+    assert_eq!(v, 32);
+    assert_eq!(SCHEMA_VERSION, 32);
 }
 
 #[test]
@@ -67,7 +67,9 @@ fn migration_29_to_30_preserves_rows() {
             c.execute_batch(&format!("ALTER TABLE chapters DROP COLUMN {col}"))
                 .unwrap();
         }
-        c.execute_batch("DROP TABLE backup_passthrough; PRAGMA user_version = 29;")
+        c.execute_batch(
+            "ALTER TABLE categories DROP COLUMN media_type; DROP TABLE backup_passthrough; PRAGMA user_version = 29;",
+        )
             .unwrap();
     }
     let db = Db::open(&p).unwrap();
@@ -107,6 +109,7 @@ fn migration_30_to_31_preserves_rows_and_adds_ebook_tables() {
              DROP TABLE ebook_bookmarks;
              ALTER TABLE mangas DROP COLUMN media_type;
              ALTER TABLE mangas DROP COLUMN ebook_format;
+             ALTER TABLE categories DROP COLUMN media_type;
              PRAGMA user_version = 30;",
         )
         .unwrap();
@@ -117,7 +120,7 @@ fn migration_30_to_31_preserves_rows_and_adds_ebook_tables() {
         .unwrap()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 31);
+    assert_eq!(v, 32);
     let lib = db.library().unwrap();
     assert_eq!(lib.len(), 1);
     assert_eq!(lib[0].title, "Legacy Manga");
@@ -132,7 +135,7 @@ fn newer_database_opens_read_only() {
     drop(Db::open(&p).unwrap());
     Connection::open(&p)
         .unwrap()
-        .execute_batch("PRAGMA user_version = 32")
+        .execute_batch(&format!("PRAGMA user_version = {}", SCHEMA_VERSION + 1))
         .unwrap();
     let db = Db::open(&p).unwrap();
     assert!(db.is_read_only());

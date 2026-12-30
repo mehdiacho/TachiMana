@@ -1,0 +1,1 @@
+ALTER TABLE categories ADD COLUMN media_type INTEGER NOT NULL DEFAULT 0;

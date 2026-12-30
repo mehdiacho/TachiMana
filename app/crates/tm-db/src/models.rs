@@ -147,6 +147,7 @@ pub struct Category {
     pub sort: i64,
     pub flags: i64,
     pub manga_order: String,
+    pub media_type: i64,
 }
 
 impl Category {
@@ -157,6 +158,7 @@ impl Category {
             sort: r.get("sort")?,
             flags: r.get("flags")?,
             manga_order: r.get("manga_order")?,
+            media_type: r.get::<_, i64>("media_type").unwrap_or(0),
         })
     }
 }

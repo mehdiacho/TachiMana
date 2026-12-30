@@ -222,6 +222,8 @@ pub struct BackupCategory {
     pub id: i64,
     #[prost(int64, tag = "100")]
     pub flags: i64,
+    #[prost(int64, tag = "101")]
+    pub media_type: i64,
 }
 
 #[derive(Clone, PartialEq, Message)]

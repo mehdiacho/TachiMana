@@ -3,7 +3,8 @@ CREATE TABLE categories(
     name TEXT NOT NULL,
     sort INTEGER NOT NULL,
     flags INTEGER NOT NULL,
-    manga_order TEXT NOT NULL
+    manga_order TEXT NOT NULL,
+    media_type INTEGER NOT NULL DEFAULT 0
 );
 
 findAll:
@@ -17,8 +18,8 @@ JOIN mangas_categories ON categories._id = mangas_categories.category_id
 WHERE mangas_categories.manga_id = :mangaId;
 
 insert:
-INSERT INTO categories (name, sort, flags, manga_order)
-VALUES (:name, :sort, :flags, :mangaOrder);
+INSERT INTO categories (name, sort, flags, manga_order, media_type)
+VALUES (:name, :sort, :flags, :mangaOrder, :mediaType);
 
 selectLastInsertedRowId:
 SELECT last_insert_rowid();
