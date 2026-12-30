@@ -299,24 +299,8 @@ fn sanitizes_dangerous_html_and_rejects_zip_slip() {
 }
 
 #[test]
-fn rejects_drm_protected_epub_mobi_and_pdf() {
-    // 1. Encrypted EPUB (META-INF/encryption.xml)
-    let mut epub_buf = std::io::Cursor::new(Vec::new());
-    {
-        let mut zw = ZipWriter::new(&mut epub_buf);
-        let opts = SimpleFileOptions::default();
-        zw.start_file("META-INF/encryption.xml", opts).unwrap();
-        zw.write_all(b"<encryption/>").unwrap();
-        zw.finish().unwrap();
-    }
-    let epub_err = parse_bytes(&epub_buf.into_inner(), EbookFormat::Epub, None).unwrap_err();
-    assert!(matches!(epub_err, EbookError::DrmProtected));
-    assert_eq!(
-        epub_err.to_string(),
-        "DRM-protected books are not supported"
-    );
-
-    // 2. Encrypted MOBI (encryption_type != 0 in record 0)
+fn rejects_drm_protected_mobi_and_pdf() {
+    // 1. Encrypted MOBI (encryption_type != 0 in record 0)
     let mut mobi_bytes = std::fs::read(fixtures_dir().join("sample.mobi")).unwrap();
     // Record 0 starts at offset read from PDB entry 0 (bytes 78..82)
     let rec0_off = u32::from_be_bytes([

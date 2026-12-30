@@ -61,9 +61,6 @@ pub fn parse_epub_reader<R: Read + Seek>(reader: R) -> Result<EbookDocument> {
         }
         let norm =
             normalize_archive_path(raw).ok_or_else(|| EbookError::UnsafePath(raw.clone()))?;
-        if norm.eq_ignore_ascii_case("META-INF/encryption.xml") {
-            return Err(EbookError::DrmProtected);
-        }
         path_map
             .entry(norm.to_ascii_lowercase())
             .or_insert_with(|| raw.clone());

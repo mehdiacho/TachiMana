@@ -520,6 +520,10 @@ pub struct NasSettingsDto {
     pub port: String,
     pub use_https: bool,
     pub folder: String,
+    pub fallback_host: String,
+    pub fallback_port: String,
+    pub fallback_use_https: bool,
+    pub fallback_folder: String,
     pub username: String,
     /// The password is never sent to the UI; only whether one is saved.
     pub password_set: bool,
@@ -546,6 +550,14 @@ pub struct NasSettingsPatch {
     pub use_https: Option<bool>,
     #[ts(optional)]
     pub folder: Option<String>,
+    #[ts(optional)]
+    pub fallback_host: Option<String>,
+    #[ts(optional)]
+    pub fallback_port: Option<String>,
+    #[ts(optional)]
+    pub fallback_use_https: Option<bool>,
+    #[ts(optional)]
+    pub fallback_folder: Option<String>,
     #[ts(optional)]
     pub username: Option<String>,
     /// A new password; an empty string clears it.
@@ -600,6 +612,10 @@ fn settings_dto(s: &Settings) -> NasSettingsDto {
         port: s.string(keys::REMOTE_PORT),
         use_https: s.bool(keys::REMOTE_USE_HTTPS),
         folder: s.string(keys::REMOTE_FOLDER),
+        fallback_host: s.string(keys::REMOTE_FALLBACK_HOST),
+        fallback_port: s.string(keys::REMOTE_FALLBACK_PORT),
+        fallback_use_https: s.bool(keys::REMOTE_FALLBACK_USE_HTTPS),
+        fallback_folder: s.string(keys::REMOTE_FALLBACK_FOLDER),
         username: s.string(keys::REMOTE_USERNAME),
         password_set: !s.string(keys::REMOTE_PASSWORD).is_empty(),
         role: s.string(keys::REMOTE_ROLE),
@@ -617,6 +633,9 @@ fn apply(s: &mut Settings, p: &NasSettingsPatch) -> R<()> {
         (&p.host, keys::REMOTE_HOST),
         (&p.port, keys::REMOTE_PORT),
         (&p.folder, keys::REMOTE_FOLDER),
+        (&p.fallback_host, keys::REMOTE_FALLBACK_HOST),
+        (&p.fallback_port, keys::REMOTE_FALLBACK_PORT),
+        (&p.fallback_folder, keys::REMOTE_FALLBACK_FOLDER),
         (&p.username, keys::REMOTE_USERNAME),
         (&p.password, keys::REMOTE_PASSWORD),
     ];
@@ -628,12 +647,14 @@ fn apply(s: &mut Settings, p: &NasSettingsPatch) -> R<()> {
             s.set(key, v.as_str());
         }
     }
-    if let Some(port) = p.port.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
-        if !port.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n)) {
-            return Err(CmdError::new(
-                "invalid",
-                "The port must be a number from 1 to 65535.",
-            ));
+    for port_val in [&p.port, &p.fallback_port] {
+        if let Some(port) = port_val.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            if !port.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n)) {
+                return Err(CmdError::new(
+                    "invalid",
+                    "The port must be a number from 1 to 65535.",
+                ));
+            }
         }
     }
     if let Some(r) = &p.role {
@@ -645,6 +666,7 @@ fn apply(s: &mut Settings, p: &NasSettingsPatch) -> R<()> {
     for (v, key) in [
         (p.enabled, keys::REMOTE_ENABLED),
         (p.use_https, keys::REMOTE_USE_HTTPS),
+        (p.fallback_use_https, keys::REMOTE_FALLBACK_USE_HTTPS),
         (p.redownload_from_remote, keys::REMOTE_REDOWNLOAD),
     ] {
         if let Some(v) = v {
