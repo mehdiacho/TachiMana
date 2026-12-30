@@ -14,6 +14,7 @@ import type { TakeAskDto } from "../../gen/TakeAskDto";
 import { useAction } from "../../hooks/useAction";
 import { relativeDate } from "../../lib/chapters";
 import { cleanCode, helloLine, spacedCode } from "../../lib/sync";
+import o from "../../components/OneUi9.module.css";
 import l from "../Library/Library.module.css";
 import st from "../Settings/Settings.module.css";
 import s from "./Sync.module.css";
@@ -99,16 +100,20 @@ function SyncNow() {
     { ok: (r) => (r ? roundLine(r) : "A sync is already running."), toastError: true },
   );
   return (
-    <div className={st.row}>
-      <RefreshCw size={20} className={st.rowIcon} />
-      <div className={st.rowText}>
-        <span className={st.rowTitle}>Changes</span>
-        <span className={st.rowDesc}>{roundLine(last.data)}</span>
-      </div>
-      <div className={st.buttons}>
-        <OutlinedButton busy={now.pending} onClick={() => void now.run()}>
-          {now.pending ? "Syncing…" : "Sync now"}
-        </OutlinedButton>
+    <div className={o.group}>
+      <div className={st.row}>
+        <span className={o.iconBadge}>
+          <RefreshCw size={20} className={st.rowIcon} />
+        </span>
+        <div className={st.rowText}>
+          <span className={st.rowTitle}>Changes</span>
+          <span className={st.rowDesc}>{roundLine(last.data)}</span>
+        </div>
+        <div className={st.buttons}>
+          <OutlinedButton busy={now.pending} onClick={() => void now.run()}>
+            {now.pending ? "Syncing…" : "Sync now"}
+          </OutlinedButton>
+        </div>
       </div>
     </div>
   );
@@ -233,7 +238,9 @@ function LinkRow({ link }: { link: LinkDto }) {
   const cant = helloLine(useLinkHello(link.peerDeviceId).data, link.peerName);
   return (
     <div className={st.row} role="listitem">
-      <Icon size={20} className={st.rowIcon} />
+      <span className={o.iconBadge}>
+        <Icon size={20} className={st.rowIcon} />
+      </span>
       <div className={st.rowText}>
         <span className={st.rowTitle}>{link.peerName}</span>
         <span className={st.rowDesc}>
@@ -479,7 +486,7 @@ export function LinkedDevices({ showManualForm = false }: { showManualForm?: boo
       </div>
 
       <div className={st.section}>Linked devices</div>
-      <div role="list" aria-label="Linked devices">
+      <div role="list" aria-label="Linked devices" className={d.links.length > 0 ? o.group : undefined}>
         {d.links.length === 0 ? (
           <div className={s.searching}>No devices linked yet. Scan the QR code above or pick a nearby device below.</div>
         ) : (

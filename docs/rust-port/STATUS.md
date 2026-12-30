@@ -1,6 +1,12 @@
 # Rust port status
-Updated: 2026-12-29 (One UI 9 design language: `ONE_UI_9` / `ONE_UI_9_LIGHT` themes, frosted glass Command Palette, Ecosystem Pill & Reader HUD)
-Current phase: Post-Phase 6 Polish (`feat/one-ui-9-design`) — Phases 0–6, Hardening, Seamless Pairing, Engine Wiring, Desktop UI & Final Polish merged (`#51`–`#63`).
+Updated: 2026-12-30 (Built-in ebook reader (`tm-ebook`, `EbookReader`, `PdfReader`), unified library (`All`/`Manga`/`Books`), and deep One UI 9 overhaul)
+Current phase: Post-Phase 6 Polish (`feat/ebook-reader-oneui9`) — Phases 0–6, Hardening, Seamless Pairing, Engine Wiring, Desktop UI, One UI 9 Pass 1 & Final Polish merged (`#51`–`#64`).
+
+Built-in Ebook Reader, Unified Library & Deep One UI 9 Overhaul (2026-12-30, `feat/ebook-reader-oneui9`):
+- Added `app/crates/tm-ebook` supporting reflowable EPUB, PDF, FB2/FB2.ZIP, MOBI/AZW3 (KF8), and TXT with HTML sanitization, DRM/zip-slip guards, full-text search, and shared test fixtures (`tests/fixtures/ebooks/`).
+- Added SQLite migration `30.sqm` (`media_type`, `ebook_format`, `ebook_bookmarks`, `ebook_annotations`), wired Tauri IPC + `tm://ebook` protocol (`app/src-tauri/src/ebook.rs`), LAN/relay sync & NAS server ebook support, and built `EbookReader.tsx` & `PdfReader.tsx` (typography, themes, ToC, bookmarks, highlights/notes, in-book search).
+- Redesigned unified library (`All` / `Manga` / `Books` filters and improved layouts) and deepened One UI 9 styling (`OneUi9.module.css`, flowing navigation rail highlight, containers, dividers, icons, typography).
+- Verified: `tsc --noEmit`, 123/123 Vitest tests, full Rust workspace tests (`tm-ebook` 11/11 fixture tests + `tachimana-server` 3/3), `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and release build.
 
 One UI 9 Design Pass (2026-12-29, `feat/one-ui-9-design`):
 - Added `ONE_UI_9` (Charcoal Glass Depth + squircle geometry, new default in `tm-core::settings`) and `ONE_UI_9_LIGHT` (Frosted Porcelain) themes to `tokens.css`, `SettingsScreen.tsx` (alongside `OLED_BLACK`), and `CommandPalette.tsx`.

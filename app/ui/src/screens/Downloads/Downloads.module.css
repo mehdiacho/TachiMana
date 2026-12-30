@@ -92,3 +92,110 @@
 .groupLink:hover {
   color: var(--tm-color-accent);
 }
+
+.cardList,
+.innerList {
+  display: block;
+}
+
+/* ---- One UI 9 scoped overrides (all other themes remain unchanged) ---- */
+:root[data-theme="ONE_UI_9"] .screen,
+:root[data-theme="ONE_UI_9_LIGHT"] .screen {
+  font-variant-numeric: var(--tm-num-tabular);
+}
+:root[data-theme="ONE_UI_9"] .title,
+:root[data-theme="ONE_UI_9_LIGHT"] .title {
+  font: var(--tm-type-display-header);
+  letter-spacing: -0.025em;
+}
+:root[data-theme="ONE_UI_9"] .head,
+:root[data-theme="ONE_UI_9_LIGHT"] .head {
+  margin-bottom: var(--tm-space-xl);
+}
+:root[data-theme="ONE_UI_9"] .section,
+:root[data-theme="ONE_UI_9_LIGHT"] .section {
+  font: var(--tm-type-label);
+  font-weight: 600;
+  color: var(--tm-color-on-background-med);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  padding-left: var(--tm-space-md);
+}
+:root[data-theme="ONE_UI_9"] .group,
+:root[data-theme="ONE_UI_9_LIGHT"] .group {
+  font: var(--tm-type-label);
+  font-weight: 600;
+  color: var(--tm-color-on-background-med);
+  padding: var(--tm-space-lg) var(--tm-space-md) var(--tm-space-sm);
+}
+:root[data-theme="ONE_UI_9"] .cardList,
+:root[data-theme="ONE_UI_9_LIGHT"] .cardList {
+  display: flex;
+  flex-direction: column;
+  background: var(--tm-color-surface);
+  border-radius: var(--tm-radius-xl);
+  border: var(--tm-hairline) solid var(--tm-border-rim);
+  overflow: hidden;
+}
+:root[data-theme="ONE_UI_9"] .cardList > *,
+:root[data-theme="ONE_UI_9_LIGHT"] .cardList > * {
+  position: relative;
+  border-radius: 0;
+  padding: 14px 16px;
+}
+:root[data-theme="ONE_UI_9"] .cardList > * + *::before,
+:root[data-theme="ONE_UI_9_LIGHT"] .cardList > * + *::before,
+:root[data-theme="ONE_UI_9"] .innerList > * + *::before,
+:root[data-theme="ONE_UI_9_LIGHT"] .innerList > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: var(--tm-hairline);
+  background: var(--tm-color-divider);
+  pointer-events: none;
+}
+:root[data-theme="ONE_UI_9"] .innerList > *,
+:root[data-theme="ONE_UI_9_LIGHT"] .innerList > * {
+  position: relative;
+  border-radius: 0;
+}
+:root[data-theme="ONE_UI_9"] .thumb,
+:root[data-theme="ONE_UI_9_LIGHT"] .thumb {
+  width: 40px;
+  height: 56px;
+  border-radius: 11px;
+  border: var(--tm-hairline) solid var(--tm-border-rim);
+}
+:root[data-theme="ONE_UI_9"] .status,
+:root[data-theme="ONE_UI_9_LIGHT"] .status {
+  width: 36px;
+  height: 36px;
+  border-radius: 13px;
+  background: var(--tm-color-accent-selected);
+  color: var(--tm-color-accent);
+}
+:root[data-theme="ONE_UI_9"] .status[data-status="DONE"],
+:root[data-theme="ONE_UI_9_LIGHT"] .status[data-status="DONE"] {
+  background: color-mix(in srgb, var(--tm-color-sync-ok) 15%, transparent);
+  color: var(--tm-color-sync-ok);
+}
+:root[data-theme="ONE_UI_9"] .status[data-status="FAILED"],
+:root[data-theme="ONE_UI_9_LIGHT"] .status[data-status="FAILED"] {
+  background: color-mix(in srgb, var(--tm-color-close-hover) 16%, transparent);
+  color: var(--tm-color-close-hover);
+}
+:root[data-theme="ONE_UI_9"] .phone,
+:root[data-theme="ONE_UI_9_LIGHT"] .phone {
+  background: var(--tm-color-surface);
+  border-color: var(--tm-border-rim);
+  border-radius: var(--tm-radius-xl);
+  padding: var(--tm-space-xl);
+}
+:root[data-theme="ONE_UI_9"] .when,
+:root[data-theme="ONE_UI_9_LIGHT"] .when,
+:root[data-theme="ONE_UI_9"] .active,
+:root[data-theme="ONE_UI_9_LIGHT"] .active {
+  font-variant-numeric: var(--tm-num-tabular);
+}

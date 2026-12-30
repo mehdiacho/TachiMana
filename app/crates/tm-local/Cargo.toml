@@ -11,9 +11,14 @@ workspace = true
 [dependencies]
 tm-db = { path = "../tm-db" }
 tm-archive = { path = "../tm-archive" }
+tm-ebook = { path = "../tm-ebook" }
 regex = "1"
-thiserror.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }

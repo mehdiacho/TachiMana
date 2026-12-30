@@ -14,7 +14,7 @@ pub mod prefs;
 pub mod seal;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::{Component, Path};
+use std::path::Path;
 
 use rusqlite::{named_params, params, Connection, OptionalExtension};
 use tm_db::{q, Category, Chapter, Db, ExtensionRepo, Manga, Track, LOCAL_SOURCE};
@@ -210,7 +210,10 @@ pub fn annotate(
 fn export_manga(c: &Connection, m: &Manga) -> Result<BackupManga> {
     let mut chapters = tm_db::chapters_tx(c, m.id)?;
     chapters.sort_by_key(|ch| ch.source_order);
-    let chapters = chapters.iter().map(export_chapter).collect();
+    let mut out_chapters = Vec::with_capacity(chapters.len());
+    for ch in &chapters {
+        out_chapters.push(export_chapter(c, ch)?);
+    }
 
     let tracking = tracks(c, m.id)?
         .into_iter()
@@ -272,7 +275,7 @@ fn export_manga(c: &Connection, m: &Manga) -> Result<BackupManga> {
         thumbnail_url: m.thumbnail_url.clone(),
         date_added: m.date_added.unwrap_or(0),
         viewer: 0,
-        chapters,
+        chapters: out_chapters,
         categories,
         tracking,
         favorite: Some(m.favorite),
@@ -286,12 +289,68 @@ fn export_manga(c: &Connection, m: &Manga) -> Result<BackupManga> {
         version: m.version,
         notes: m.notes.clone(),
         initialized: m.initialized,
-        memo: Some(m.memo.clone()),
+        memo: Some(if m.media_type == tm_db::media_type::EBOOK {
+            tm_local::with_ebook_memo(&m.memo, m.media_type, m.ebook_format.as_deref())
+        } else {
+            m.memo.clone()
+        }),
+        media_type: i32::try_from(m.media_type).unwrap_or(0),
+        ebook_format: m.ebook_format.clone(),
     })
 }
 
-fn export_chapter(ch: &Chapter) -> BackupChapter {
-    BackupChapter {
+fn extract_ebook_locator(memo: &str) -> Option<String> {
+    let v = serde_json::from_str::<serde_json::Value>(memo).ok()?;
+    let loc = v.get("ebookLocator")?;
+    if loc.is_null() {
+        return None;
+    }
+    match loc {
+        serde_json::Value::String(s) if !s.trim().is_empty() => Some(s.clone()),
+        serde_json::Value::Object(_) => serde_json::to_string(loc).ok(),
+        _ => None,
+    }
+}
+
+fn merge_ebook_locator(memo: &str, locator: &str) -> String {
+    let mut obj = serde_json::from_str::<serde_json::Value>(memo)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default();
+    let val = serde_json::from_str::<serde_json::Value>(locator)
+        .unwrap_or_else(|_| serde_json::Value::String(locator.to_owned()));
+    obj.insert("ebookLocator".to_owned(), val);
+    serde_json::Value::Object(obj).to_string()
+}
+
+fn export_chapter(c: &Connection, ch: &Chapter) -> Result<BackupChapter> {
+    let ebook_bookmarks = tm_db::all_ebook_bookmarks_for_chapter_tx(c, ch.id)?
+        .into_iter()
+        .map(|b| BackupEbookBookmark {
+            locator: Some(b.locator),
+            label: b.label,
+            excerpt: b.excerpt,
+            created_at: Some(b.created_at),
+            modified_at: Some(b.modified_at),
+            deleted_at: b.deleted_at,
+        })
+        .collect();
+    let ebook_annotations = tm_db::all_ebook_annotations_for_chapter_tx(c, ch.id)?
+        .into_iter()
+        .map(|a| BackupEbookAnnotation {
+            sync_uuid: Some(a.sync_uuid),
+            locator_start: Some(a.locator_start),
+            locator_end: Some(a.locator_end),
+            selected_text: Some(a.selected_text),
+            note: a.note,
+            color: a.color,
+            created_at: Some(a.created_at),
+            modified_at: Some(a.modified_at),
+            deleted_at: a.deleted_at,
+        })
+        .collect();
+
+    Ok(BackupChapter {
         url: Some(ch.url.clone()),
         name: Some(ch.name.clone()),
         scanlator: ch.scanlator.clone(),
@@ -307,7 +366,10 @@ fn export_chapter(ch: &Chapter) -> BackupChapter {
         memo: Some(ch.memo.clone()),
         pages_left: i32::try_from(ch.pages_left).unwrap_or(0),
         downloaded: None,
-    }
+        ebook_locator: extract_ebook_locator(&ch.memo),
+        ebook_bookmarks,
+        ebook_annotations,
+    })
 }
 
 fn all_categories(c: &Connection) -> Result<Vec<Category>> {
@@ -585,6 +647,36 @@ impl Mark {
     }
 }
 
+fn resolve_backup_media_type(bm: &BackupManga) -> (i64, Option<String>) {
+    let memo_obj = serde_json::from_str::<serde_json::Value>(bm.memo())
+        .ok()
+        .and_then(|v| v.as_object().cloned());
+    let memo_fmt = memo_obj
+        .as_ref()
+        .and_then(|o| o.get("ebookFormat"))
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .filter(|s| !s.trim().is_empty());
+
+    if bm.media_type == 1 {
+        let fmt = bm
+            .ebook_format
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .or(memo_fmt);
+        return (tm_db::media_type::EBOOK, fmt);
+    }
+    if memo_obj
+        .as_ref()
+        .and_then(|o| o.get("mediaType"))
+        .and_then(|v| v.as_str())
+        == Some("ebook")
+    {
+        return (tm_db::media_type::EBOOK, memo_fmt);
+    }
+    (tm_db::media_type::MANGA, None)
+}
+
 fn import_manga(
     c: &Connection,
     bm: &BackupManga,
@@ -593,6 +685,7 @@ fn import_manga(
     s: &mut ImportSummary,
 ) -> Result<()> {
     let existing = tm_db::manga_by_url_tx(c, bm.url(), bm.source())?;
+    let (mtype, efmt) = resolve_backup_media_type(bm);
     let manga_id = match &existing {
         Some(m) => {
             s.manga_updated += 1;
@@ -613,24 +706,39 @@ fn import_manga(
                     },
                 )?;
             }
+            if mtype == tm_db::media_type::EBOOK || bm.last_modified_at >= m.last_modified_at {
+                tm_db::set_media_type_tx(c, m.id, mtype, efmt.as_deref())?;
+            }
             m.id
         }
         None => {
             s.manga_added += 1;
-            insert_manga(c, bm, now)?
+            let id = insert_manga(c, bm, now)?;
+            tm_db::set_media_type_tx(c, id, mtype, efmt.as_deref())?;
+            id
         }
     };
 
     // Mihon fields: keep whichever side was modified later, so a restore never rewinds
     // the user's own edits.
     if bm.last_modified_at >= existing.as_ref().map_or(0, |m| m.last_modified_at) {
+        let memo = if mtype == tm_db::media_type::EBOOK {
+            tm_local::with_ebook_memo(bm.memo(), mtype, efmt.as_deref())
+        } else {
+            bm.memo().to_owned()
+        };
         c.execute(
             q("mangas", "setMihonFields")?,
             named_params! {":notes": bm.notes, ":version": bm.version,
             ":lastModifiedAt": bm.last_modified_at,
-            ":favoriteModifiedAt": bm.favorite_modified_at, ":memo": bm.memo(),
+            ":favoriteModifiedAt": bm.favorite_modified_at, ":memo": memo,
             ":mangaId": manga_id},
         )?;
+    } else if mtype == tm_db::media_type::EBOOK {
+        if let Some(m) = existing.as_ref() {
+            let memo = tm_local::with_ebook_memo(&m.memo, mtype, efmt.as_deref());
+            tm_db::set_manga_memo_tx(c, manga_id, &memo)?;
+        }
     }
 
     import_chapters(c, manga_id, bm, now, s)?;
@@ -721,7 +829,7 @@ fn import_chapters(
         if bc.url().is_empty() {
             continue;
         }
-        match existing.get(bc.url()) {
+        let chapter_id = match existing.get(bc.url()) {
             None => {
                 c.execute(
                     q("chapters", "insert")?,
@@ -737,26 +845,36 @@ fn import_chapters(
                     },
                 )?;
                 let id = c.last_insert_rowid();
+                let memo = match bc.ebook_locator.as_deref() {
+                    Some(loc) if extract_ebook_locator(bc.memo()).is_none() => {
+                        merge_ebook_locator(bc.memo(), loc)
+                    }
+                    _ => bc.memo().to_owned(),
+                };
                 c.execute(
                     q("chapters", "setMihonFields")?,
                     named_params! {":lastModifiedAt": bc.last_modified_at,
-                    ":version": bc.version, ":memo": bc.memo(), ":chapterId": id},
+                    ":version": bc.version, ":memo": memo, ":chapterId": id},
                 )?;
                 s.chapters_added += 1;
                 // A backup can list a chapter twice; the second copy merges into the first.
                 if let Some(row) = tm_db::chapter_tx(c, id)? {
                     existing.insert(row.url.clone(), row);
                 }
+                id
             }
             Some(ex) => {
                 // Furthest progress wins.
                 let read = ex.read || bc.read;
                 let page = ex.last_page_read.max(bc.last_page_read);
                 let bookmark = ex.bookmark || bc.bookmark;
+                let ex_id = ex.id;
+                let ex_memo = ex.memo.clone();
+                let ex_page = ex.last_page_read;
                 if read != ex.read || page != ex.last_page_read || bookmark != ex.bookmark {
                     tm_db::update_chapter_tx(
                         c,
-                        ex.id,
+                        ex_id,
                         &tm_db::ChapterUpdate {
                             read: Some(read),
                             bookmark: Some(bookmark),
@@ -765,16 +883,85 @@ fn import_chapters(
                         },
                     )?;
                     s.chapters_updated += 1;
-                    let id = ex.id;
                     if let Some(e) = existing.get_mut(bc.url()) {
                         e.read = read;
                         e.last_page_read = page;
                         e.bookmark = bookmark;
                     } else {
-                        tracing::debug!(id, "chapter vanished during import");
+                        tracing::debug!(ex_id, "chapter vanished during import");
                     }
                 }
+                let incoming_loc = bc
+                    .ebook_locator
+                    .as_deref()
+                    .map(str::to_owned)
+                    .or_else(|| extract_ebook_locator(bc.memo()));
+                if let Some(loc) = incoming_loc {
+                    if bc.last_page_read >= ex_page || extract_ebook_locator(&ex_memo).is_none() {
+                        let merged = merge_ebook_locator(&ex_memo, &loc);
+                        tm_db::set_chapter_memo_tx(c, ex_id, &merged)?;
+                        if let Some(e) = existing.get_mut(bc.url()) {
+                            e.memo = merged;
+                        }
+                    }
+                }
+                ex_id
             }
+        };
+
+        for bb in &bc.ebook_bookmarks {
+            let Some(locator) = bb.locator.as_deref().filter(|l| !l.trim().is_empty()) else {
+                continue;
+            };
+            let created_at = bb.created_at.unwrap_or(now);
+            let modified_at = bb.modified_at.unwrap_or(created_at);
+            tm_db::upsert_ebook_bookmark_tx(
+                c,
+                &tm_db::NewEbookBookmark {
+                    manga_id,
+                    chapter_id,
+                    locator,
+                    label: &bb.label,
+                    excerpt: &bb.excerpt,
+                    created_at,
+                    modified_at,
+                    deleted_at: bb.deleted_at,
+                },
+            )?;
+        }
+
+        for ba in &bc.ebook_annotations {
+            let (Some(sync_uuid), Some(loc_start), Some(loc_end), Some(selected)) = (
+                ba.sync_uuid.as_deref().filter(|s| !s.trim().is_empty()),
+                ba.locator_start.as_deref().filter(|s| !s.trim().is_empty()),
+                ba.locator_end.as_deref().filter(|s| !s.trim().is_empty()),
+                ba.selected_text.as_deref(),
+            ) else {
+                continue;
+            };
+            let created_at = ba.created_at.unwrap_or(now);
+            let modified_at = ba.modified_at.unwrap_or(created_at);
+            let color = if ba.color.trim().is_empty() {
+                "yellow"
+            } else {
+                ba.color.as_str()
+            };
+            tm_db::upsert_ebook_annotation_tx(
+                c,
+                &tm_db::NewEbookAnnotation {
+                    sync_uuid,
+                    manga_id,
+                    chapter_id,
+                    locator_start: loc_start,
+                    locator_end: loc_end,
+                    selected_text: selected,
+                    note: &ba.note,
+                    color,
+                    created_at,
+                    modified_at,
+                    deleted_at: ba.deleted_at,
+                },
+            )?;
         }
     }
     Ok(())
@@ -908,40 +1095,11 @@ fn park(c: &Connection, kind: &str, blobs: &[Vec<u8>]) -> Result<()> {
 // After an import
 // ---------------------------------------------------------------------------------------------
 
-/// Point local-source manga at their cover file under `local_root` on this machine. Call after
-/// a pull or restore: a backup's local thumbnail path belongs to the sender.
+/// Point local-source manga and ebooks at their cover file under `local_root` on this machine.
+/// Call after a pull or restore: a backup's local thumbnail path belongs to the sender.
 pub fn relink_local_covers(db: &Db, local_root: &Path) -> Result<usize> {
-    let mangas = db.library()?;
-    let mut changed = 0;
-    for m in mangas.iter().filter(|m| m.source == LOCAL_SOURCE) {
-        if !is_single_component(&m.url) {
-            continue;
-        }
-        let Some(cover) = tm_local::find_cover(&local_root.join(&m.url)) else {
-            continue;
-        };
-        let path = cover.to_string_lossy().into_owned();
-        if m.thumbnail_url.as_deref() == Some(path.as_str()) {
-            continue;
-        }
-        let modified = tm_local::mtime_ms(&cover);
-        db.write(|c| {
-            c.execute(
-                "UPDATE mangas SET thumbnail_url = ?1, cover_last_modified = ?2 WHERE _id = ?3",
-                params![path, modified, m.id],
-            )?;
-            Ok(())
-        })?;
-        changed += 1;
-    }
-    Ok(changed)
-}
-
-/// A local manga url is one folder name; anything else could point outside the library.
-fn is_single_component(url: &str) -> bool {
-    let mut comps = Path::new(url).components();
-    matches!(
-        (comps.next(), comps.next()),
-        (Some(Component::Normal(_)), None)
-    )
+    tm_local::relink_local_covers(db, local_root).map_err(|e| match e {
+        tm_local::LocalError::Db(d) => BackupError::Db(d),
+        tm_local::LocalError::Io { source, .. } => BackupError::Io(source),
+    })
 }

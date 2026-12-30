@@ -65,6 +65,7 @@
 }
 
 .rail {
+  position: relative;
   width: var(--tm-rail-w);
   flex: none;
   display: flex;
@@ -120,6 +121,25 @@
 :root[data-theme="ONE_UI_9_LIGHT"] .rail {
   background: var(--tm-color-surface);
   border-right-color: var(--tm-border-rim);
+}
+:root[data-theme="ONE_UI_9"] .railItem,
+:root[data-theme="ONE_UI_9_LIGHT"] .railItem {
+  z-index: 1;
+}
+:root[data-theme="ONE_UI_9"] .railItem[data-flowing="true"][data-active="true"] .railCapsule,
+:root[data-theme="ONE_UI_9_LIGHT"] .railItem[data-flowing="true"][data-active="true"] .railCapsule,
+:root[data-theme="ONE_UI_9"] .railItem[data-flowing="true"][data-active="true"]:hover .railCapsule,
+:root[data-theme="ONE_UI_9_LIGHT"] .railItem[data-flowing="true"][data-active="true"]:hover .railCapsule {
+  background: transparent;
+}
+.railFlowPill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: var(--tm-radius-pill);
+  background: var(--tm-color-accent-active);
+  pointer-events: none;
+  z-index: 0;
 }
 :root[data-theme="INK_VERMILION"] .railCapsule {
   background: transparent !important;

@@ -196,6 +196,8 @@ pub struct LinkResponse {
     pub profile_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 impl std::fmt::Debug for LinkResponse {
@@ -206,6 +208,7 @@ impl std::fmt::Debug for LinkResponse {
             .field("profile_id", &self.profile_id)
             .field("profile_name", &self.profile_name)
             .field("key", &self.key.as_ref().map(|_| "<redacted>"))
+            .field("platform", &self.platform)
             .finish()
     }
 }
@@ -321,29 +324,53 @@ pub struct SyncManifest {
     pub files: Vec<ManifestFile>,
 }
 
-/// Map a manifest path (`"<manga>/<file>"`) to a path under `root`, or `None` if it is not
-/// exactly two plain components. Manifest paths come from the other device, so this is the
+fn is_safe_manifest_segment(part: &str) -> bool {
+    let mut comps = Path::new(part).components();
+    matches!(
+        (comps.next(), comps.next()),
+        (Some(Component::Normal(_)), None)
+    ) && !part.starts_with('.')
+        && !part.contains(':')
+}
+
+fn is_recognized_single_file(file: &str) -> bool {
+    if tm_archive::is_ebook(file) {
+        return true;
+    }
+    let stem = file.rsplit_once('.').map(|(s, _)| s).unwrap_or(file);
+    stem.eq_ignore_ascii_case("cover") && tm_archive::is_image(file)
+}
+
+/// Map a manifest path (`"<manga>/<file>"`, `"local/<manga>/<file>"`, or a 1-segment
+/// recognized ebook/cover file `<file>.<ext>` / `"local/<file>.<ext>"`) to a path under `root`,
+/// or `None` if unsafe or unrecognized. Manifest paths come from the other device, so this is the
 /// only thing between a peer and the rest of the disk, on both the serving and pulling side.
 pub fn resolve_manifest_path(root: &Path, path: &str) -> Option<PathBuf> {
     if path.is_empty() || path.contains('\\') || path.contains('\0') {
         return None;
     }
-    let mut parts = path.split('/');
-    let (Some(dir), Some(file), None) = (parts.next(), parts.next(), parts.next()) else {
+    let rel = path.strip_prefix("local/").unwrap_or(path);
+    if rel.is_empty() {
         return None;
-    };
-    for part in [dir, file] {
-        let mut comps = Path::new(part).components();
-        if !matches!(
-            (comps.next(), comps.next()),
-            (Some(Component::Normal(_)), None)
-        ) || part.starts_with('.')
-            || part.contains(':')
-        {
-            return None;
-        }
     }
-    Some(root.join(dir).join(file))
+    let mut parts = rel.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(dir), Some(file), None) => {
+            if is_safe_manifest_segment(dir) && is_safe_manifest_segment(file) {
+                Some(root.join(dir).join(file))
+            } else {
+                None
+            }
+        }
+        (Some(file), None, None) => {
+            if is_safe_manifest_segment(file) && is_recognized_single_file(file) {
+                Some(root.join(file))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -358,11 +385,36 @@ mod tests {
             resolve_manifest_path(r, "My Manga/Chapter 1.cbz"),
             Some(PathBuf::from("/lib/My Manga/Chapter 1.cbz"))
         );
+        assert_eq!(
+            resolve_manifest_path(r, "local/My Manga/Chapter 1.cbz"),
+            Some(PathBuf::from("/lib/My Manga/Chapter 1.cbz"))
+        );
+        assert_eq!(
+            resolve_manifest_path(r, "Dune.epub"),
+            Some(PathBuf::from("/lib/Dune.epub"))
+        );
+        assert_eq!(
+            resolve_manifest_path(r, "local/Dune.epub"),
+            Some(PathBuf::from("/lib/Dune.epub"))
+        );
+        assert_eq!(
+            resolve_manifest_path(r, "local/Story.fb2.zip"),
+            Some(PathBuf::from("/lib/Story.fb2.zip"))
+        );
+        assert_eq!(
+            resolve_manifest_path(r, "cover.jpg"),
+            Some(PathBuf::from("/lib/cover.jpg"))
+        );
         for bad in [
             "",
             "a",
+            "local/",
+            "random.bin",
+            "local/random.bin",
             "a/b/c",
+            "local/a/b/c",
             "../b",
+            "local/../Dune.epub",
             "a/..",
             "/etc/passwd",
             "a//b",
@@ -440,8 +492,10 @@ mod tests {
             profile_id: "c".into(),
             profile_name: "d".into(),
             key: Some("secret".into()),
+            platform: Some("desktop".into()),
         };
         assert!(!format!("{resp:?}").contains("secret"));
+        assert!(format!("{resp:?}").contains("desktop"));
     }
 
     #[test]

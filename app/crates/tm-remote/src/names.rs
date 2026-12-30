@@ -7,6 +7,9 @@ use md5::{Digest, Md5};
 /// Longest file name in UTF-8 bytes.
 pub const MAX_FILE_NAME_BYTES: usize = 240;
 
+/// Canonical NAS folder name for local-source items (`source == 0`).
+pub const LOCAL_SOURCE_NAME: &str = "Local source";
+
 fn is_valid_fat_char(c: char) -> bool {
     !matches!(
         c,
@@ -116,6 +119,82 @@ pub fn chapter_file_names(name: &str, scanlator: Option<&str>, url: &str) -> Vec
     out
 }
 
+fn canonical_ebook_ext(url: &str, ebook_format: &str) -> String {
+    if url.to_ascii_lowercase().ends_with(".fb2.zip") {
+        return "fb2.zip".to_owned();
+    }
+    let ext = ebook_format
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    if ext.is_empty() {
+        "epub".to_owned()
+    } else {
+        ext
+    }
+}
+
+fn strip_ext_ignore_case<'a>(name: &'a str, ext: &str) -> &'a str {
+    let suffix = format!(".{ext}");
+    if name.len() > suffix.len() && name[name.len() - suffix.len()..].eq_ignore_ascii_case(&suffix)
+    {
+        return name.get(..name.len() - suffix.len()).unwrap_or(name);
+    }
+    if ext == "fb2.zip" && name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(".fb2") {
+        return name.get(..name.len() - 4).unwrap_or(name);
+    }
+    name
+}
+
+/// Canonical NAS filename for an ebook chapter (`<name>.<ext>`, preserving native extension
+/// without appending `.cbz`).
+pub fn ebook_file_name(name: &str, url: &str, ebook_format: &str) -> String {
+    let ext = canonical_ebook_ext(url, ebook_format);
+    let stripped = strip_ext_ignore_case(name.trim(), &ext);
+    let base = if is_blank(stripped) { "Book" } else { stripped };
+    let max_base = MAX_FILE_NAME_BYTES.saturating_sub(ext.len().saturating_add(1));
+    format!("{}.{ext}", build_valid_filename(base, max_base, false))
+}
+
+/// Candidate NAS filenames for an ebook, canonical `<name>.<ext>` first, followed by the leaf url
+/// filename and hashed variants.
+pub fn ebook_file_names(
+    name: &str,
+    scanlator: Option<&str>,
+    url: &str,
+    ebook_format: &str,
+) -> Vec<String> {
+    let ext = canonical_ebook_ext(url, ebook_format);
+    let stripped = strip_ext_ignore_case(name.trim(), &ext);
+    let primary = ebook_file_name(name, url, ebook_format);
+    let mut out = vec![primary];
+
+    if let Some(leaf) = url.rsplit('/').next().filter(|l| !is_blank(l)) {
+        let leaf_stripped = strip_ext_ignore_case(leaf.trim(), &ext);
+        let max_base = MAX_FILE_NAME_BYTES.saturating_sub(ext.len().saturating_add(1));
+        let candidate = format!(
+            "{}.{ext}",
+            build_valid_filename(leaf_stripped, max_base, false)
+        );
+        if !out.contains(&candidate) {
+            out.push(candidate);
+        }
+    }
+
+    let hashed = format!(
+        "{}.{ext}",
+        chapter_dir_name(stripped, scanlator, url, false)
+    );
+    if !out.contains(&hashed) {
+        out.push(hashed);
+    }
+    let ascii = format!("{}.{ext}", chapter_dir_name(stripped, scanlator, url, true));
+    if !out.contains(&ascii) {
+        out.push(ascii);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::indexing_slicing)]
@@ -155,5 +234,22 @@ mod tests {
         assert_eq!(chapter_dir_name(&long, None, "u", false).len(), 229 + 7);
         // No scanlator: the older names collapse into one.
         assert_eq!(chapter_file_names("Ch 1", None, "u").len(), 2);
+    }
+
+    #[test]
+    fn ebook_names_preserve_native_extension() {
+        assert_eq!(ebook_file_name("Dune", "Dune.epub", "epub"), "Dune.epub");
+        assert_eq!(
+            ebook_file_name("Dune.epub", "Dune.epub", "epub"),
+            "Dune.epub"
+        );
+        assert_eq!(
+            ebook_file_name("Story", "Story.fb2.zip", "fb2"),
+            "Story.fb2.zip"
+        );
+        assert_eq!(source_dir_name(LOCAL_SOURCE_NAME), "Local source");
+        let cands = ebook_file_names("Vol 1", None, "Series/Vol 1.pdf", "pdf");
+        assert_eq!(cands[0], "Vol 1.pdf");
+        assert!(cands.iter().all(|c| !c.ends_with(".cbz")));
     }
 }

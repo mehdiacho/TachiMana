@@ -27,11 +27,15 @@ import {
   noMatchesLine,
   categoryCounts,
   DEFAULT_VIEW,
+  filterByMedia,
+  isMediaFilter,
   isSort,
   librarySections,
+  mediaCounts,
   nextSort,
   SORTS,
   UNCATEGORIZED,
+  type LibraryMediaFilter,
   type LibrarySort,
   type LibraryView,
 } from "../../lib/libraryView";
@@ -40,7 +44,7 @@ import { summary, useLibraryUpdate } from "../../store/libraryUpdate";
 import { readsInPane, useUi } from "../../store/ui";
 import { ReaderScreen } from "../Reader/ReaderScreen";
 import { clamp, isBoolean, isNumber, isNumberList, usePref } from "../../lib/prefs";
-import { CategoryBar, type CategoryChoice } from "./CategoryBar";
+import { CategoryBar, MediaSwitcher, type CategoryChoice } from "./CategoryBar";
 import { CategoryEditor } from "./CategoryEditor";
 import { BulkBar } from "./BulkBar";
 import { GenreMenu } from "./GenreMenu";
@@ -128,8 +132,11 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
   }, [finished, clearFinished]);
 
   const st = settings.data;
+  const mediaFilter: LibraryMediaFilter =
+    st?.libraryMediaFilter && isMediaFilter(st.libraryMediaFilter) ? st.libraryMediaFilter : "ALL";
   const view: LibraryView = {
     ...DEFAULT_VIEW,
+    mediaFilter,
     categoryId,
     query,
     sort: st && isSort(st.librarySort) ? st.librarySort : "TITLE",
@@ -139,13 +146,15 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
     genres,
   };
   const grid = st?.libraryGrid ?? false;
-  const entries = useMemo(() => applyLibraryView(lib.data ?? [], view), [lib.data, view.categoryId, view.query, view.sort, view.descending, view.unreadOnly, view.downloadedOnly, genres]); // eslint-disable-line react-hooks/exhaustive-deps
+  const entries = useMemo(() => applyLibraryView(lib.data ?? [], view), [lib.data, mediaFilter, view.categoryId, view.query, view.sort, view.descending, view.unreadOnly, view.downloadedOnly, genres]); // eslint-disable-line react-hooks/exhaustive-deps
   const pickedEntries = useMemo(() => (lib.data ?? []).filter((e) => picked.has(e.manga.id)), [lib.data, picked]);
-  const counts = useMemo(() => categoryCounts(lib.data ?? []), [lib.data]);
+  const mediaTotals = useMemo(() => mediaCounts(lib.data ?? []), [lib.data]);
+  const mediaEntries = useMemo(() => filterByMedia(lib.data ?? [], mediaFilter), [lib.data, mediaFilter]);
+  const counts = useMemo(() => categoryCounts(lib.data ?? [], mediaFilter), [lib.data, mediaFilter]);
   const searching = query.trim() !== "";
   const sections = useMemo(
     () => (grouped ? librarySections(lib.data ?? [], cats.data ?? [], view) : null),
-    [grouped, lib.data, cats.data, view.query, view.sort, view.descending, view.unreadOnly, view.downloadedOnly, genres], // eslint-disable-line react-hooks/exhaustive-deps
+    [grouped, lib.data, cats.data, mediaFilter, view.query, view.sort, view.descending, view.unreadOnly, view.downloadedOnly, genres], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const choices = useMemo<CategoryChoice[]>(() => {
     const list: CategoryChoice[] = [{ id: null, name: "All", count: counts.get(null) ?? 0 }];
@@ -258,6 +267,18 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
     <div className={s.screen} ref={screenRef}>
       {showMaster && (
         <section className={s.master} data-cls={cls} style={compact ? undefined : { width: clamp(masterW, MASTER_MIN, maxMasterW()) }}>
+          <div className={s.oneUiHeader}>
+            <h1 className={s.displayTitle}>Library</h1>
+            <span className={s.displaySub}>
+              {mediaTotals.all} {mediaTotals.all === 1 ? "title" : "titles"}
+              {mediaTotals.books > 0 ? ` · ${mediaTotals.manga} manga · ${mediaTotals.books} books` : ""}
+            </span>
+          </div>
+          <MediaSwitcher
+            value={mediaFilter}
+            counts={mediaTotals}
+            onChange={(next) => save.mutate({ libraryMediaFilter: next })}
+          />
           <label className={s.search}>
             <Search size={20} />
             <input
@@ -335,7 +356,7 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
             <Chip active={view.downloadedOnly} onClick={() => save.mutate({ libraryDownloadedOnly: !view.downloadedOnly })}>
               {view.downloadedOnly && <Check size={14} />} Downloaded
             </Chip>
-            <GenreMenu entries={lib.data ?? []} picked={genres} onChange={setGenres} />
+            <GenreMenu entries={mediaEntries} picked={genres} onChange={setGenres} />
             {genres.map((g) => (
               <Chip key={g} active onClick={() => setGenres(genres.filter((x) => x !== g))} aria-label={`Stop filtering by ${g}`} title="Stop filtering by this genre">
                 {g} <X size={13} />
@@ -365,7 +386,10 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
           {reader && inPane ? (
             <ReaderScreen mangaId={reader.mangaId} chapterId={reader.chapterId} />
           ) : selected === null ? (
-            <EmptyState icon={BookOpen} title="Select a manga" />
+            <EmptyState
+              icon={BookOpen}
+              title={mediaFilter === "BOOKS" ? "Select a book" : mediaFilter === "MANGA" ? "Select a manga" : "Select a title"}
+            />
           ) : (
             <MangaDetail mangaId={selected} cls={cls} stacked={cls === "COMPACT" || detailW < STACK_BELOW} />
           )}

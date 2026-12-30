@@ -397,6 +397,7 @@ async fn linking_gives_a_key_that_replaces_the_code() {
         .unwrap();
     let key = ok.key.clone().unwrap();
     assert_eq!(ok.device_id, "A-id");
+    assert_eq!(ok.platform.as_deref(), Some("desktop"));
     let kept = links.by_peer("B-id").unwrap();
     assert_eq!(kept.key, key);
     assert_eq!(kept.last_address, "127.0.0.1:27200");
@@ -678,4 +679,95 @@ async fn hello_says_what_this_app_implements_and_an_older_peer_gets_the_old_set(
     let dead = gone.local_addr().unwrap().port();
     drop(gone);
     assert!(client.hello("127.0.0.1", dead).await.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn single_file_ebook_manifest_pull_and_http_range() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = instance(&tmp.path().join("A"), false);
+    let b = instance(&tmp.path().join("B"), false);
+
+    let epub_bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/ebooks/sample.epub"),
+    )
+    .unwrap();
+    std::fs::write(a.local.join("Dune.epub"), &epub_bytes).unwrap();
+    tm_local::scan(&a.db, &a.local).unwrap();
+
+    let server = serve(&a, "123456").await;
+    let client = SyncClient::new().unwrap();
+    let peer = client.probe("127.0.0.1", server.port()).await.unwrap();
+
+    let manifest = client.fetch_manifest(&peer, "123456").await.unwrap();
+    assert!(manifest.files.iter().any(|f| f.path == "Dune.epub"));
+
+    // HTTP Range requests on /file
+    let http = reqwest::Client::builder().no_proxy().build().unwrap();
+    let file_url = format!("http://127.0.0.1:{}/file?path=Dune.epub", server.port());
+    let r206 = http
+        .get(&file_url)
+        .header("X-Pair-Code", "123456")
+        .header("Range", "bytes=0-15")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r206.status(), 206);
+    assert_eq!(r206.headers().get("accept-ranges").unwrap(), "bytes");
+    assert_eq!(
+        r206.headers()
+            .get("content-range")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        format!("bytes 0-15/{}", epub_bytes.len())
+    );
+    assert_eq!(r206.bytes().await.unwrap().as_ref(), &epub_bytes[..16]);
+
+    // Suffix range
+    let r_suffix = http
+        .get(format!(
+            "http://127.0.0.1:{}/file?path=local%2FDune.epub",
+            server.port()
+        ))
+        .header("X-Pair-Code", "123456")
+        .header("Range", "bytes=-10")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r_suffix.status(), 206);
+    assert_eq!(
+        r_suffix.bytes().await.unwrap().as_ref(),
+        &epub_bytes[epub_bytes.len() - 10..]
+    );
+
+    // Unsatisfiable range -> 416
+    let r416 = http
+        .get(&file_url)
+        .header("X-Pair-Code", "123456")
+        .header("Range", format!("bytes={}-", epub_bytes.len() + 100))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r416.status(), 416);
+
+    // Full pull brings Dune.epub into B cleanly as an ebook
+    let report = tm_sync::pull(
+        &client,
+        &peer,
+        "123456",
+        Arc::clone(&b.db),
+        &b.local,
+        &quiet(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.files_pulled, 1);
+    assert_eq!(
+        std::fs::read(b.local.join("Dune.epub")).unwrap(),
+        epub_bytes
+    );
+    let lib = b.db.library().unwrap();
+    assert_eq!(lib.len(), 1);
+    assert_eq!(lib[0].media_type, tm_db::media_type::EBOOK);
+    assert_eq!(lib[0].ebook_format.as_deref(), Some("epub"));
 }

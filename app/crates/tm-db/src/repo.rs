@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use rusqlite::{named_params, Connection, OptionalExtension};
 
 use crate::{
-    q, Category, Chapter, Db, DbError, ExtensionRepo, Manga, RecentEntry, Result, SourceChapter,
-    SourceManga, Track, LOCAL_SOURCE,
+    q, Category, Chapter, Db, DbError, EbookAnnotation, EbookBookmark, ExtensionRepo, Manga,
+    RecentEntry, Result, SourceChapter, SourceManga, Track, LOCAL_SOURCE,
 };
 
 fn now_ms() -> i64 {
@@ -882,6 +882,160 @@ impl Db {
             Ok(())
         })
     }
+
+    // -- ebook metadata, bookmarks & annotations -------------------------------------------
+
+    pub fn set_media_type(
+        &self,
+        manga_id: i64,
+        media_type: i64,
+        ebook_format: Option<&str>,
+    ) -> Result<()> {
+        self.write(|c| set_media_type_tx(c, manga_id, media_type, ebook_format))
+    }
+
+    pub fn set_manga_memo(&self, manga_id: i64, memo: &str) -> Result<()> {
+        self.write(|c| set_manga_memo_tx(c, manga_id, memo))
+    }
+
+    pub fn set_chapter_memo(&self, chapter_id: i64, memo: &str) -> Result<()> {
+        self.write(|c| set_chapter_memo_tx(c, chapter_id, memo))
+    }
+
+    pub fn ebook_bookmarks(&self, manga_id: i64) -> Result<Vec<EbookBookmark>> {
+        self.read(|c| {
+            let mut st = c.prepare_cached(q("ebook_bookmarks", "findByMangaId")?)?;
+            let v = st
+                .query_map(
+                    named_params! {":mangaId": manga_id},
+                    EbookBookmark::from_row,
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(v)
+        })
+    }
+
+    pub fn ebook_bookmarks_for_chapter(&self, chapter_id: i64) -> Result<Vec<EbookBookmark>> {
+        self.read(|c| {
+            let mut st = c.prepare_cached(q("ebook_bookmarks", "findByChapterId")?)?;
+            let v = st
+                .query_map(
+                    named_params! {":chapterId": chapter_id},
+                    EbookBookmark::from_row,
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(v)
+        })
+    }
+
+    pub fn upsert_ebook_bookmark(&self, b: &NewEbookBookmark<'_>) -> Result<EbookBookmark> {
+        self.write(|c| upsert_ebook_bookmark_tx(c, b))?;
+        self.read(|c| {
+            c.query_row(
+                q("ebook_bookmarks", "findByChapterAndLocator")?,
+                named_params! {":chapterId": b.chapter_id, ":locator": b.locator},
+                EbookBookmark::from_row,
+            )
+            .optional()?
+            .ok_or_else(|| {
+                DbError::NotFound(format!("ebook bookmark for chapter {}", b.chapter_id))
+            })
+        })
+    }
+
+    pub fn soft_delete_ebook_bookmark(&self, id: i64, deleted_at: i64) -> Result<()> {
+        self.write(|c| {
+            c.execute(
+                q("ebook_bookmarks", "softDeleteById")?,
+                named_params! {":id": id, ":deletedAt": deleted_at},
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn soft_delete_ebook_bookmark_by_locator(
+        &self,
+        chapter_id: i64,
+        locator: &str,
+        deleted_at: i64,
+    ) -> Result<()> {
+        self.write(|c| {
+            c.execute(
+                q("ebook_bookmarks", "softDeleteByLocator")?,
+                named_params! {":chapterId": chapter_id, ":locator": locator, ":deletedAt": deleted_at},
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn ebook_annotations(&self, manga_id: i64) -> Result<Vec<EbookAnnotation>> {
+        self.read(|c| {
+            let mut st = c.prepare_cached(q("ebook_annotations", "findByMangaId")?)?;
+            let v = st
+                .query_map(
+                    named_params! {":mangaId": manga_id},
+                    EbookAnnotation::from_row,
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(v)
+        })
+    }
+
+    pub fn ebook_annotations_for_chapter(&self, chapter_id: i64) -> Result<Vec<EbookAnnotation>> {
+        self.read(|c| {
+            let mut st = c.prepare_cached(q("ebook_annotations", "findByChapterId")?)?;
+            let v = st
+                .query_map(
+                    named_params! {":chapterId": chapter_id},
+                    EbookAnnotation::from_row,
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(v)
+        })
+    }
+
+    pub fn ebook_annotation_by_uuid(&self, sync_uuid: &str) -> Result<Option<EbookAnnotation>> {
+        self.read(|c| {
+            Ok(c.query_row(
+                q("ebook_annotations", "findBySyncUuid")?,
+                named_params! {":syncUuid": sync_uuid},
+                EbookAnnotation::from_row,
+            )
+            .optional()?)
+        })
+    }
+
+    pub fn upsert_ebook_annotation(&self, a: &NewEbookAnnotation<'_>) -> Result<EbookAnnotation> {
+        self.write(|c| upsert_ebook_annotation_tx(c, a))?;
+        self.ebook_annotation_by_uuid(a.sync_uuid)?
+            .ok_or_else(|| DbError::NotFound(format!("ebook annotation {}", a.sync_uuid)))
+    }
+
+    pub fn update_ebook_annotation(
+        &self,
+        sync_uuid: &str,
+        note: &str,
+        color: &str,
+        modified_at: i64,
+    ) -> Result<()> {
+        self.write(|c| {
+            c.execute(
+                q("ebook_annotations", "updateNoteAndColor")?,
+                named_params! {":syncUuid": sync_uuid, ":note": note, ":color": color, ":modifiedAt": modified_at},
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn soft_delete_ebook_annotation(&self, sync_uuid: &str, deleted_at: i64) -> Result<()> {
+        self.write(|c| {
+            c.execute(
+                q("ebook_annotations", "softDeleteBySyncUuid")?,
+                named_params! {":syncUuid": sync_uuid, ":deletedAt": deleted_at},
+            )?;
+            Ok(())
+        })
+    }
 }
 
 fn categories_sorted(c: &Connection) -> Result<Vec<Category>> {
@@ -915,7 +1069,7 @@ fn update_category(c: &Connection, id: i64, name: Option<&str>, sort: Option<i64
 }
 
 /// Number of columns in `mangas` (for `mangas.*, chapters.*` joins).
-const MANGA_COLS: usize = 25;
+const MANGA_COLS: usize = 27;
 
 fn manga_at(r: &rusqlite::Row<'_>, o: usize) -> rusqlite::Result<Manga> {
     Ok(Manga {
@@ -944,6 +1098,8 @@ fn manga_at(r: &rusqlite::Row<'_>, o: usize) -> rusqlite::Result<Manga> {
         last_modified_at: r.get(o + 22)?,
         favorite_modified_at: r.get(o + 23)?,
         memo: r.get(o + 24)?,
+        media_type: r.get(o + 25)?,
+        ebook_format: r.get(o + 26)?,
     })
 }
 
@@ -1009,6 +1165,143 @@ pub fn update_manga_tx(c: &Connection, id: i64, u: &MangaUpdate) -> Result<()> {
 
 pub fn update_chapter_tx(c: &Connection, id: i64, u: &ChapterUpdate) -> Result<()> {
     update_chapter(c, id, u)
+}
+
+#[derive(Debug, Clone)]
+pub struct NewEbookBookmark<'a> {
+    pub manga_id: i64,
+    pub chapter_id: i64,
+    pub locator: &'a str,
+    pub label: &'a str,
+    pub excerpt: &'a str,
+    pub created_at: i64,
+    pub modified_at: i64,
+    pub deleted_at: Option<i64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct NewEbookAnnotation<'a> {
+    pub sync_uuid: &'a str,
+    pub manga_id: i64,
+    pub chapter_id: i64,
+    pub locator_start: &'a str,
+    pub locator_end: &'a str,
+    pub selected_text: &'a str,
+    pub note: &'a str,
+    pub color: &'a str,
+    pub created_at: i64,
+    pub modified_at: i64,
+    pub deleted_at: Option<i64>,
+}
+
+pub fn set_media_type_tx(
+    c: &Connection,
+    manga_id: i64,
+    media_type: i64,
+    ebook_format: Option<&str>,
+) -> Result<()> {
+    c.execute(
+        q("mangas", "setMediaType")?,
+        named_params! {":mediaType": media_type, ":ebookFormat": ebook_format, ":mangaId": manga_id},
+    )?;
+    Ok(())
+}
+
+pub fn set_manga_memo_tx(c: &Connection, manga_id: i64, memo: &str) -> Result<()> {
+    c.execute(
+        q("mangas", "setMemo")?,
+        named_params! {":memo": memo, ":mangaId": manga_id},
+    )?;
+    Ok(())
+}
+
+pub fn set_chapter_memo_tx(c: &Connection, chapter_id: i64, memo: &str) -> Result<()> {
+    c.execute(
+        q("chapters", "setMemo")?,
+        named_params! {":memo": memo, ":chapterId": chapter_id},
+    )?;
+    Ok(())
+}
+
+pub fn set_cover_tx(
+    c: &Connection,
+    manga_id: i64,
+    thumbnail_url: &str,
+    cover_last_modified: i64,
+) -> Result<()> {
+    c.execute(
+        "UPDATE mangas SET thumbnail_url = ?1, cover_last_modified = ?2 WHERE _id = ?3",
+        rusqlite::params![thumbnail_url, cover_last_modified, manga_id],
+    )?;
+    Ok(())
+}
+
+pub fn all_ebook_bookmarks_for_chapter_tx(
+    c: &Connection,
+    chapter_id: i64,
+) -> Result<Vec<EbookBookmark>> {
+    let mut st = c.prepare_cached(q("ebook_bookmarks", "findAllByChapterIdIncludingDeleted")?)?;
+    let v = st
+        .query_map(
+            named_params! {":chapterId": chapter_id},
+            EbookBookmark::from_row,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
+pub fn upsert_ebook_bookmark_tx(c: &Connection, b: &NewEbookBookmark<'_>) -> Result<()> {
+    c.execute(
+        q("ebook_bookmarks", "upsert")?,
+        named_params! {
+            ":mangaId": b.manga_id,
+            ":chapterId": b.chapter_id,
+            ":locator": b.locator,
+            ":label": b.label,
+            ":excerpt": b.excerpt,
+            ":createdAt": b.created_at,
+            ":modifiedAt": b.modified_at,
+            ":deletedAt": b.deleted_at,
+        },
+    )?;
+    Ok(())
+}
+
+pub fn all_ebook_annotations_for_chapter_tx(
+    c: &Connection,
+    chapter_id: i64,
+) -> Result<Vec<EbookAnnotation>> {
+    let mut st = c.prepare_cached(q(
+        "ebook_annotations",
+        "findAllByChapterIdIncludingDeleted",
+    )?)?;
+    let v = st
+        .query_map(
+            named_params! {":chapterId": chapter_id},
+            EbookAnnotation::from_row,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(v)
+}
+
+pub fn upsert_ebook_annotation_tx(c: &Connection, a: &NewEbookAnnotation<'_>) -> Result<()> {
+    c.execute(
+        q("ebook_annotations", "upsert")?,
+        named_params! {
+            ":syncUuid": a.sync_uuid,
+            ":mangaId": a.manga_id,
+            ":chapterId": a.chapter_id,
+            ":locatorStart": a.locator_start,
+            ":locatorEnd": a.locator_end,
+            ":selectedText": a.selected_text,
+            ":note": a.note,
+            ":color": a.color,
+            ":createdAt": a.created_at,
+            ":modifiedAt": a.modified_at,
+            ":deletedAt": a.deleted_at,
+        },
+    )?;
+    Ok(())
 }
 
 /// Insert a local-source manga the way `LocalImporter` does: title = folder name, favourite,

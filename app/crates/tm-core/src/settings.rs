@@ -54,6 +54,16 @@ pub mod keys {
     /// Rust-only: the person's own NSFW mark per source id, `{"<id>": true|false}`; it wins over
     /// the extension's flag.
     pub const SOURCE_NSFW: &str = "sourceNsfw";
+    /// Ebook reader typography & layout settings (shared contract across Mihon & TachiMana).
+    pub const EBOOK_FONT_FAMILY: &str = "ebookFontFamily";
+    pub const EBOOK_FONT_SIZE: &str = "ebookFontSize";
+    pub const EBOOK_LINE_HEIGHT: &str = "ebookLineHeight";
+    pub const EBOOK_MARGIN: &str = "ebookMargin";
+    pub const EBOOK_TEXT_ALIGN: &str = "ebookTextAlign";
+    pub const EBOOK_THEME: &str = "ebookTheme";
+    pub const EBOOK_PAGINATED: &str = "ebookPaginated";
+    /// Unified library media filter: "ALL" | "MANGA" | "BOOKS".
+    pub const LIBRARY_MEDIA_FILTER: &str = "libraryMediaFilter";
 }
 
 /// The settings document plus where it lives.
@@ -257,6 +267,7 @@ fn default_bool(key: &str) -> bool {
             | keys::REMOTE_FALLBACK_USE_HTTPS
             | keys::REMOTE_REDOWNLOAD
             | keys::SHOW_NSFW_SOURCES
+            | keys::EBOOK_PAGINATED
     )
 }
 
@@ -266,6 +277,10 @@ fn default_string(key: &str) -> &'static str {
         keys::LIBRARY_SORT => "TITLE",
         keys::THEME => "ONE_UI_9",
         keys::REMOTE_ROLE => "mirror",
+        keys::EBOOK_FONT_FAMILY => "sans",
+        keys::EBOOK_TEXT_ALIGN => "start",
+        keys::EBOOK_THEME => "light",
+        keys::LIBRARY_MEDIA_FILTER => "ALL",
         _ => "",
     }
 }
@@ -273,6 +288,9 @@ fn default_string(key: &str) -> &'static str {
 fn default_f64(key: &str) -> f64 {
     match key {
         keys::READER_ZOOM => 1.0,
+        keys::EBOOK_FONT_SIZE => 18.0,
+        keys::EBOOK_LINE_HEIGHT => 1.6,
+        keys::EBOOK_MARGIN => 24.0,
         _ => 0.0,
     }
 }
@@ -282,6 +300,8 @@ fn default_i64(key: &str) -> i64 {
         keys::REMOTE_CACHE_MB => 2048,
         keys::DISK_CACHE_MB => 10240,
         keys::REMOTE_IDLE_TTL_DAYS => 3,
+        keys::EBOOK_FONT_SIZE => 18,
+        keys::EBOOK_MARGIN => 24,
         _ => 0,
     }
 }
@@ -366,5 +386,42 @@ mod tests {
         assert!(!s.remote_enabled());
         s.set(keys::REMOTE_ENABLED, true);
         assert!(s.remote_enabled());
+    }
+
+    #[test]
+    fn ebook_and_media_filter_defaults_and_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("settings.json");
+        std::fs::write(&p, r#"{"unknownNested":{"k":"v"}}"#).unwrap();
+        let mut s = Settings::load(&p);
+        assert_eq!(s.string(keys::EBOOK_FONT_FAMILY), "sans");
+        assert_eq!(s.i64(keys::EBOOK_FONT_SIZE), 18);
+        assert!((s.f64(keys::EBOOK_LINE_HEIGHT) - 1.6).abs() < f64::EPSILON);
+        assert_eq!(s.i64(keys::EBOOK_MARGIN), 24);
+        assert_eq!(s.string(keys::EBOOK_TEXT_ALIGN), "start");
+        assert_eq!(s.string(keys::EBOOK_THEME), "light");
+        assert!(s.bool(keys::EBOOK_PAGINATED));
+        assert_eq!(s.string(keys::LIBRARY_MEDIA_FILTER), "ALL");
+
+        s.set(keys::EBOOK_FONT_FAMILY, "literata");
+        s.set(keys::EBOOK_FONT_SIZE, 22);
+        s.set(keys::EBOOK_LINE_HEIGHT, 1.8);
+        s.set(keys::EBOOK_MARGIN, 32);
+        s.set(keys::EBOOK_TEXT_ALIGN, "justify");
+        s.set(keys::EBOOK_THEME, "sepia");
+        s.set(keys::EBOOK_PAGINATED, false);
+        s.set(keys::LIBRARY_MEDIA_FILTER, "BOOKS");
+        s.save().unwrap();
+
+        let reloaded = Settings::load(&p);
+        assert_eq!(reloaded.string(keys::EBOOK_FONT_FAMILY), "literata");
+        assert_eq!(reloaded.i64(keys::EBOOK_FONT_SIZE), 22);
+        assert!((reloaded.f64(keys::EBOOK_LINE_HEIGHT) - 1.8).abs() < f64::EPSILON);
+        assert_eq!(reloaded.i64(keys::EBOOK_MARGIN), 32);
+        assert_eq!(reloaded.string(keys::EBOOK_TEXT_ALIGN), "justify");
+        assert_eq!(reloaded.string(keys::EBOOK_THEME), "sepia");
+        assert!(!reloaded.bool(keys::EBOOK_PAGINATED));
+        assert_eq!(reloaded.string(keys::LIBRARY_MEDIA_FILTER), "BOOKS");
+        assert_eq!(reloaded.raw()["unknownNested"]["k"], "v");
     }
 }

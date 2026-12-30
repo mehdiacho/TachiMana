@@ -1,0 +1,44 @@
+ALTER TABLE mangas ADD COLUMN media_type INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE mangas ADD COLUMN ebook_format TEXT;
+
+CREATE TABLE ebook_bookmarks(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL,
+    locator TEXT NOT NULL,
+    label TEXT NOT NULL,
+    excerpt TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    modified_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(chapter_id) REFERENCES chapters (_id)
+    ON DELETE CASCADE,
+    UNIQUE(chapter_id, locator)
+);
+
+CREATE INDEX ebook_bookmarks_manga_id_index ON ebook_bookmarks(manga_id);
+CREATE INDEX ebook_bookmarks_chapter_id_index ON ebook_bookmarks(chapter_id);
+
+CREATE TABLE ebook_annotations(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    sync_uuid TEXT NOT NULL UNIQUE,
+    manga_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL,
+    locator_start TEXT NOT NULL,
+    locator_end TEXT NOT NULL,
+    selected_text TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT 'yellow',
+    created_at INTEGER NOT NULL,
+    modified_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(chapter_id) REFERENCES chapters (_id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX ebook_annotations_manga_id_index ON ebook_annotations(manga_id);
+CREATE INDEX ebook_annotations_chapter_id_index ON ebook_annotations(chapter_id);

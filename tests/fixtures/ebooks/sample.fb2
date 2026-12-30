@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">
+  <description>
+    <title-info>
+      <genre>sf_history</genre>
+      <author>
+        <first-name>Elena</first-name>
+        <last-name>Vance</last-name>
+      </author>
+      <book-title>The Clockwork Archive FB2</book-title>
+      <annotation>
+        <p>A FictionBook sample with poems, epigraphs, citations, and embedded artwork.</p>
+      </annotation>
+      <coverpage>
+        <image l:href="#cover.png"/>
+      </coverpage>
+      <lang>en</lang>
+    </title-info>
+  </description>
+  <body>
+    <section>
+      <title><p>Prologue: The Vault</p></title>
+      <epigraph>
+        <p>Time records what memory forgets.</p>
+        <text-author>Archivist Guild</text-author>
+      </epigraph>
+      <p>Inside the subterranean vault, brass astrolabes hummed quietly beneath vaulted stone.</p>
+      <image l:href="#cover.png"/>
+    </section>
+    <section>
+      <title><p>Chapter 1: Verse of Gears</p></title>
+      <poem>
+        <title><p>Hymn of the Pendulum</p></title>
+        <stanza>
+          <v>Wheels within wheels turn slow,</v>
+          <v>Counting the centuries below.</v>
+        </stanza>
+      </poem>
+      <cite>
+        <p>Copied from the Ledger of Tides, Folio IV.</p>
+      </cite>
+      <p>Elena checked the escapement tension before sealing the case.</p>
+    </section>
+    <section>
+      <title><p>Chapter 2: Final Catalog</p></title>
+      <p>Every volume was cataloged before dawn and entered into the meridian index.</p>
+    </section>
+  </body>
+  <binary id="cover.png" content-type="image/png">iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAMklEQVR4nBXIMQEAMAgEMeSgCTnMr4S584uoofYYsiSyzisIRmQTENwbQ0DwbFwCgvEBfT8rwTKdUssAAAAASUVORK5CYII=</binary>
+</FictionBook>

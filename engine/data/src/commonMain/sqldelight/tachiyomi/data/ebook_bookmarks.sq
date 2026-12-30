@@ -1,0 +1,72 @@
+CREATE TABLE ebook_bookmarks(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    manga_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL,
+    locator TEXT NOT NULL,
+    label TEXT NOT NULL,
+    excerpt TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    modified_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(chapter_id) REFERENCES chapters (_id)
+    ON DELETE CASCADE,
+    UNIQUE(chapter_id, locator)
+);
+
+CREATE INDEX ebook_bookmarks_manga_id_index ON ebook_bookmarks(manga_id);
+CREATE INDEX ebook_bookmarks_chapter_id_index ON ebook_bookmarks(chapter_id);
+
+findByMangaId:
+SELECT *
+FROM ebook_bookmarks
+WHERE manga_id = :mangaId AND deleted_at IS NULL
+ORDER BY created_at DESC;
+
+findAllByMangaIdIncludingDeleted:
+SELECT *
+FROM ebook_bookmarks
+WHERE manga_id = :mangaId
+ORDER BY created_at DESC;
+
+findByChapterId:
+SELECT *
+FROM ebook_bookmarks
+WHERE chapter_id = :chapterId AND deleted_at IS NULL
+ORDER BY created_at DESC;
+
+findAllByChapterIdIncludingDeleted:
+SELECT *
+FROM ebook_bookmarks
+WHERE chapter_id = :chapterId
+ORDER BY created_at DESC;
+
+findByChapterAndLocator:
+SELECT *
+FROM ebook_bookmarks
+WHERE chapter_id = :chapterId AND locator = :locator;
+
+upsert:
+INSERT INTO ebook_bookmarks (manga_id, chapter_id, locator, label, excerpt, created_at, modified_at, deleted_at)
+VALUES (:mangaId, :chapterId, :locator, :label, :excerpt, :createdAt, :modifiedAt, :deletedAt)
+ON CONFLICT(chapter_id, locator) DO UPDATE SET
+    label = excluded.label,
+    excerpt = excluded.excerpt,
+    modified_at = excluded.modified_at,
+    deleted_at = excluded.deleted_at
+WHERE excluded.modified_at >= ebook_bookmarks.modified_at;
+
+softDeleteById:
+UPDATE ebook_bookmarks
+SET deleted_at = :deletedAt, modified_at = :deletedAt
+WHERE _id = :id;
+
+softDeleteByLocator:
+UPDATE ebook_bookmarks
+SET deleted_at = :deletedAt, modified_at = :deletedAt
+WHERE chapter_id = :chapterId AND locator = :locator;
+
+deleteById:
+DELETE FROM ebook_bookmarks
+WHERE _id = :id;

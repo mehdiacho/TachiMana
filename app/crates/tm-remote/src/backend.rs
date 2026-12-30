@@ -709,7 +709,10 @@ impl Backend {
                             Err(e) => {
                                 if d.primary.probe(d.probe_timeout).await {
                                     d.mark_lan_ok();
-                                    return d.primary.get_to(segments, target, max_bytes, progress).await;
+                                    return d
+                                        .primary
+                                        .get_to(segments, target, max_bytes, progress)
+                                        .await;
                                 }
                                 d.set_mode(EndpointMode::Offline);
                                 return Err(e);
@@ -729,7 +732,9 @@ impl Backend {
                     true
                 };
                 let primary_res = if primary_ok {
-                    d.primary.get_to(segments, target, max_bytes, &mut progress).await
+                    d.primary
+                        .get_to(segments, target, max_bytes, &mut progress)
+                        .await
                 } else {
                     Err(Error::Server("LAN endpoint unreachable".into()))
                 };

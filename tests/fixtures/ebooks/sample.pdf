@@ -1,0 +1,99 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [8 0 R 10 0 R 12 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Outlines /First 5 0 R /Last 7 0 R /Count 3 >>
+endobj
+5 0 obj
+<< /Title (Chapter 1: First Folio) /Parent 4 0 R /Next 6 0 R /Dest [8 0 R /Fit] >>
+endobj
+6 0 obj
+<< /Title (Chapter 2: Marginalia) /Parent 4 0 R /Prev 5 0 R /Next 7 0 R /Dest [10 0 R /Fit] >>
+endobj
+7 0 obj
+<< /Title (Chapter 3: Colophon) /Parent 4 0 R /Prev 6 0 R /Dest [12 0 R /Fit] >>
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 265 >>
+stream
+BT
+/F1 12 Tf
+1 0 0 1 72 720 Tm
+(Chapter 1: First Folio) Tj
+1 0 0 1 72 696 Tm
+(The brass astrolabe calibrated the archival clockwork with remarkable precision.) Tj
+1 0 0 1 72 672 Tm
+(Elena Vance recorded each measurement inside the leather folio before noon.) Tj
+ET
+endstream
+endobj
+10 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 11 0 R >>
+endobj
+11 0 obj
+<< /Length 271 >>
+stream
+BT
+/F1 12 Tf
+1 0 0 1 72 720 Tm
+(Chapter 2: Marginalia) Tj
+1 0 0 1 72 696 Tm
+(Marginalia notes revealed the hidden cipher in folio two of the observatory ledger.) Tj
+1 0 0 1 72 672 Tm
+(Cross-references linked the silver pendulum to the subterranean meridian vault.) Tj
+ET
+endstream
+endobj
+12 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 13 0 R >>
+endobj
+13 0 obj
+<< /Length 267 >>
+stream
+BT
+/F1 12 Tf
+1 0 0 1 72 720 Tm
+(Chapter 3: Colophon) Tj
+1 0 0 1 72 696 Tm
+(Every colophon preserves the provenance of the printed edition for future archivists.) Tj
+1 0 0 1 72 672 Tm
+(Lantern light illuminated the final shelf as the clock tower struck twelve.) Tj
+ET
+endstream
+endobj
+14 0 obj
+<< /Title (The Clockwork Archive PDF) /Author (Elena Vance) /Subject (Archival Science) >>
+endobj
+xref
+0 15
+0000000000 65535 f 
+0000000015 00000 n 
+0000000080 00000 n 
+0000000151 00000 n 
+0000000221 00000 n 
+0000000292 00000 n 
+0000000390 00000 n 
+0000000500 00000 n 
+0000000596 00000 n 
+0000000722 00000 n 
+0000001037 00000 n 
+0000001165 00000 n 
+0000001487 00000 n 
+0000001615 00000 n 
+0000001933 00000 n 
+trailer
+<< /Size 15 /Root 1 0 R /Info 14 0 R >>
+startxref
+2040
+%%EOF

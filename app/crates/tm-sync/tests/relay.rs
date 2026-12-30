@@ -240,7 +240,11 @@ async fn relay_rejects_renamed_segment_cursor_poisoning_and_empty_key() {
         link_key: "",
         role: Mode::Both,
     };
-    assert!(push_pending(&backend, &j_a, empty_peer, 0, 1_700_000_000_000).await.is_err());
+    assert!(
+        push_pending(&backend, &j_a, empty_peer, 0, 1_700_000_000_000)
+            .await
+            .is_err()
+    );
 
     // Push authentic segment seg-000000000001-000000000001.enc
     let peer = RelayPeer {
@@ -249,10 +253,17 @@ async fn relay_rejects_renamed_segment_cursor_poisoning_and_empty_key() {
         link_key: "strong-link-key",
         role: Mode::Both,
     };
-    push_pending(&backend, &j_a, peer, 0, 1_700_000_000_000).await.unwrap();
+    push_pending(&backend, &j_a, peer, 0, 1_700_000_000_000)
+        .await
+        .unwrap();
 
     // Attacker renames it to seg-000000000001-099999999999.enc to poison cursor
-    let peer_dir = dir.path().join(".tachimana").join("sync").join("prof-sec").join("pc-a");
+    let peer_dir = dir
+        .path()
+        .join(".tachimana")
+        .join("sync")
+        .join("prof-sec")
+        .join("pc-a");
     std::fs::rename(
         peer_dir.join("seg-000000000001-000000000001.enc"),
         peer_dir.join("seg-000000000001-099999999999.enc"),
@@ -261,5 +272,8 @@ async fn relay_rejects_renamed_segment_cursor_poisoning_and_empty_key() {
 
     let j_b = Journal::open_in_memory("phone-b").unwrap();
     let err = pull_from_peer(&backend, &j_b, peer, 0).await;
-    assert!(err.is_err(), "tampered filename sequence range must be rejected");
+    assert!(
+        err.is_err(),
+        "tampered filename sequence range must be rejected"
+    );
 }

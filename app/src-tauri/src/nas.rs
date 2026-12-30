@@ -49,7 +49,8 @@ impl Nas {
             .unwrap_or_default();
         Self {
             index: RemoteIndex::open(dir.join("remote_index.json")),
-            uploads: UploadQueue::open(dir.join("uploads.json"), paths.downloads_root()),
+            uploads: UploadQueue::open(dir.join("uploads.json"), paths.downloads_root())
+                .with_local_root(paths.local_library_dir()),
             source_names: Mutex::new(names),
             names_file,
             uploading: AtomicBool::new(false),
@@ -212,14 +213,43 @@ fn enabled(state: &AppState) -> bool {
     state.settings.lock().is_ok_and(|s| s.remote_enabled())
 }
 
-/// Whether the NAS holds this chapter, from the saved listing only (no network). Local manga and
-/// NAS storage switched off are never "on the NAS".
+fn is_nas_eligible(manga: &Manga) -> bool {
+    !manga.is_local() || manga.is_ebook()
+}
+
+fn effective_source_name(state: &AppState, manga: &Manga) -> Option<String> {
+    if manga.is_local() {
+        Some(names::LOCAL_SOURCE_NAME.to_owned())
+    } else {
+        state.nas.source_name(manga.source)
+    }
+}
+
+fn effective_ebook_format(manga: &Manga, ch: &Chapter) -> Option<String> {
+    if !manga.is_ebook() {
+        return None;
+    }
+    manga
+        .ebook_format
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| tm_archive::ebook_extension(&ch.url).map(str::to_owned))
+        .or_else(|| Some("epub".to_owned()))
+}
+
+/// Whether the NAS holds this chapter, from the saved listing only (no network). Local manga
+/// (unless ebooks) and NAS storage switched off are never "on the NAS".
 pub fn holds(state: &AppState, manga: &Manga, ch: &Chapter) -> bool {
-    if manga.is_local() || !enabled(state) {
+    if !is_nas_eligible(manga) || !enabled(state) {
         return false;
     }
-    let name = state.nas.source_name(manga.source);
-    mirror(state).holds(&state.nas.index, &chapter_ref(name.as_deref(), manga, ch))
+    let name = effective_source_name(state, manga);
+    let cref = chapter_ref(name.as_deref(), manga, ch);
+    if let Some(fmt) = effective_ebook_format(manga, ch) {
+        mirror(state).holds_ebook(&state.nas.index, &cref, &fmt)
+    } else {
+        mirror(state).holds(&state.nas.index, &cref)
+    }
 }
 
 /// Lists the manga's NAS folder when it has not been listed yet, so the chapter list can mark what
@@ -233,10 +263,10 @@ async fn list_manga(state: &AppState, id: i64) -> R<bool> {
     let Some(manga) = state.db.manga(id)? else {
         return Ok(false);
     };
-    if manga.is_local() {
+    if !is_nas_eligible(&manga) {
         return Ok(false);
     }
-    let (Some(be), Some(src)) = (backend(state), state.nas.source_name(manga.source)) else {
+    let (Some(be), Some(src)) = (backend(state), effective_source_name(state, &manga)) else {
         return Ok(false);
     };
     let (sd, md) = (
@@ -256,24 +286,28 @@ async fn list_manga(state: &AppState, id: i64) -> R<bool> {
     }
 }
 
-/// The chapter's archive from the NAS, fetched into the mirror cache when needed (or opened
-/// directly with zero copy when backed by a mounted SMB folder via `LocalMount`). `None` when
-/// NAS storage is off, the NAS does not have it, or it can't be reached (logged).
+/// The chapter's archive or ebook from the NAS, fetched into the mirror cache when needed (or
+/// opened directly with zero copy when backed by a mounted SMB folder via `LocalMount`). `None`
+/// when NAS storage is off, the NAS does not have it, or it can't be reached (logged).
 pub async fn fetch_chapter(state: &AppState, manga: &Manga, ch: &Chapter) -> Option<PathBuf> {
-    if manga.is_local() {
+    if !is_nas_eligible(manga) {
         return None;
     }
     let be = backend(state)?;
-    let name = state.nas.source_name(manga.source);
+    let name = effective_source_name(state, manga);
     let c = chapter_ref(name.as_deref(), manga, ch);
     let m = mirror(state);
+    let ebook_fmt = effective_ebook_format(manga, ch);
     // List the manga's folder once so the index can answer.
     if let Some(src) = &name {
         let (sd, md) = (
             names::source_dir_name(src),
             names::manga_dir_name(&manga.title),
         );
-        let cands = names::chapter_file_names(&ch.name, ch.scanlator.as_deref(), &ch.url);
+        let cands = match &ebook_fmt {
+            Some(fmt) => names::ebook_file_names(&ch.name, ch.scanlator.as_deref(), &ch.url, fmt),
+            None => names::chapter_file_names(&ch.name, ch.scanlator.as_deref(), &ch.url),
+        };
         if state.nas.index.resolve(&sd, &md, &cands) == Lookup::Unknown {
             if let Err(e) = state.nas.index.refresh_from(&be, &sd, &md).await {
                 tracing::info!("NAS listing failed: {e}");
@@ -281,7 +315,10 @@ pub async fn fetch_chapter(state: &AppState, manga: &Manga, ch: &Chapter) -> Opt
             }
         }
     }
-    let segments = m.segments_for(&state.nas.index, &c)?;
+    let segments = match &ebook_fmt {
+        Some(fmt) => m.segments_for_ebook(&state.nas.index, &c, fmt)?,
+        None => m.segments_for(&state.nas.index, &c)?,
+    };
     // Zero-copy fast path when reading directly from a mounted SMB folder (`LocalMount`).
     if let Some(direct) = be.local_path_for(&segments) {
         if direct.is_file() {
@@ -299,7 +336,7 @@ pub async fn fetch_chapter(state: &AppState, manga: &Manga, ch: &Chapter) -> Opt
 
 /// Where a downloaded chapter goes on the NAS, and whether the NAS has it already.
 pub struct NasPlace {
-    /// `<source dir>/<manga dir>/<chapter>.cbz`, the phone's `RemoteMirror` layout.
+    /// `<source dir>/<manga dir>/<chapter>.cbz` (or `<book>.<ext>` for ebooks).
     pub segments: Vec<String>,
     pub found: bool,
     pub label: String,
@@ -316,18 +353,24 @@ pub fn place_of(
     if !enabled(state) {
         return None;
     }
-    let Some(name) = state.nas.source_name(source) else {
+    let manga = state.db.manga_by_url(manga_url, source).ok()??;
+    if !is_nas_eligible(&manga) {
+        return None;
+    }
+    let Some(name) = effective_source_name(state, &manga) else {
         tracing::info!("no NAS place: source {source} has no known name yet");
         return None;
     };
-    let manga = state.db.manga_by_url(manga_url, source).ok()??;
     let chapters = state.db.chapters(manga.id).ok()?;
     let ch = chapters.iter().find(|c| c.url == chapter_url)?;
     let (sd, md) = (
         names::source_dir_name(&name),
         names::manga_dir_name(&manga.title),
     );
-    let cands = names::chapter_file_names(&ch.name, ch.scanlator.as_deref(), &ch.url);
+    let cands = match effective_ebook_format(&manga, ch) {
+        Some(fmt) => names::ebook_file_names(&ch.name, ch.scanlator.as_deref(), &ch.url, &fmt),
+        None => names::chapter_file_names(&ch.name, ch.scanlator.as_deref(), &ch.url),
+    };
     let found = matches!(state.nas.index.resolve(&sd, &md, &cands), Lookup::Found(_));
     let file = cands.into_iter().next()?;
     Some(NasPlace {
@@ -337,7 +380,7 @@ pub fn place_of(
     })
 }
 
-/// The `<source dir>/<manga dir>/<chapter>.cbz` names of a chapter, NAS or not: the phone keeps
+/// The `<source dir>/<manga dir>/<chapter>` names of a chapter, NAS or not: the phone keeps
 /// its downloads in the same layout.
 pub fn segments_of(
     state: &AppState,
@@ -345,13 +388,16 @@ pub fn segments_of(
     manga_url: &str,
     chapter_url: &str,
 ) -> Option<Vec<String>> {
-    let name = state.nas.source_name(source)?;
     let manga = state.db.manga_by_url(manga_url, source).ok()??;
+    let name = effective_source_name(state, &manga)?;
     let chapters = state.db.chapters(manga.id).ok()?;
     let ch = chapters.iter().find(|c| c.url == chapter_url)?;
-    let file = names::chapter_file_names(&ch.name, ch.scanlator.as_deref(), &ch.url)
-        .into_iter()
-        .next()?;
+    let file = match effective_ebook_format(&manga, ch) {
+        Some(fmt) => names::ebook_file_names(&ch.name, ch.scanlator.as_deref(), &ch.url, &fmt),
+        None => names::chapter_file_names(&ch.name, ch.scanlator.as_deref(), &ch.url),
+    }
+    .into_iter()
+    .next()?;
     Some(vec![
         names::source_dir_name(&name),
         names::manga_dir_name(&manga.title),
@@ -359,8 +405,9 @@ pub fn segments_of(
     ])
 }
 
-/// Queue the upload of a finished download, unless NAS storage is off or the NAS has it already.
-/// `archive` removes the PC copy once the upload is verified, whatever the role setting says.
+/// Queue the upload of a finished download or local ebook, unless NAS storage is off or the NAS
+/// has it already. `archive` removes the PC copy once the upload is verified, whatever the role
+/// setting says.
 pub fn upload_finished(
     app: &AppHandle,
     source: i64,
@@ -385,6 +432,41 @@ pub fn upload_finished(
         emit(app);
         kick(app);
     }
+}
+
+/// Queue a local ebook for upload to the NAS (under `Local source/<Title>/<Book>.<ext>`).
+#[tauri::command]
+pub fn nas_upload_ebook(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    manga_id: i64,
+    chapter_id: i64,
+    archive: Option<bool>,
+) -> R<bool> {
+    let manga = state
+        .db
+        .manga(manga_id)?
+        .ok_or_else(|| CmdError::not_found("That manga"))?;
+    if !manga.is_local() || !manga.is_ebook() {
+        return Err(CmdError::new(
+            "invalid",
+            "Only local ebooks can be archived to the NAS with this command.",
+        ));
+    }
+    let ch = crate::commands::chapter_or_404(&state, chapter_id)?;
+    if ch.manga_id != manga_id {
+        return Err(CmdError::new(
+            "invalid",
+            "Chapter does not belong to that book.",
+        ));
+    }
+    Ok(crate::downloads::trigger_local_ebook_archival(
+        &app,
+        &state,
+        &manga,
+        &ch,
+        archive.unwrap_or(false),
+    ))
 }
 
 pub fn is_enabled(state: &AppState) -> bool {
@@ -924,5 +1006,97 @@ mod tests {
         let s = state.settings().unwrap();
         assert_eq!(s.string(keys::REMOTE_HOST), "nas.local");
         assert_eq!(s.string(keys::REMOTE_PASSWORD), "kept");
+    }
+
+    #[test]
+    fn local_ebook_is_held_listed_fetched_with_ext_and_uploaded_without_cbz() {
+        tauri::async_runtime::block_on(async {
+            let srv = tm_remote::fake::start().await;
+            let tmp = tempfile::tempdir().unwrap();
+            let paths = AppPaths::at(tmp.path().join("data")).unwrap();
+            std::fs::create_dir_all(paths.local_library_dir()).unwrap();
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/ebooks/sample.epub");
+            let local_book = paths.local_library_dir().join("Dune.epub");
+            std::fs::copy(&fixture, &local_book).unwrap();
+
+            let state = AppState::open(paths.clone()).unwrap();
+            let port = srv
+                .base
+                .trim_start_matches("http://127.0.0.1:")
+                .trim_end_matches("/webdav");
+            {
+                let mut s = state.settings.lock().unwrap();
+                apply(
+                    &mut s,
+                    &NasSettingsPatch {
+                        enabled: Some(true),
+                        host: Some("127.0.0.1".into()),
+                        port: Some(port.into()),
+                        use_https: Some(false),
+                        folder: Some("webdav".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            }
+
+            tm_local::scan(&state.db, &paths.local_library_dir()).unwrap();
+            let manga = state
+                .db
+                .manga_by_url("Dune.epub", tm_db::LOCAL_SOURCE)
+                .unwrap()
+                .unwrap();
+            assert_eq!(manga.media_type, tm_db::media_type::EBOOK);
+            let ch = state.db.chapters(manga.id).unwrap().remove(0);
+
+            // Upload local ebook via UploadQueue (with local_root wired in Nas::open)
+            let place = place_of(&state, manga.source, &manga.url, &ch.url).unwrap();
+            assert_eq!(place.segments[0], "Local source");
+            assert!(place.segments[2].ends_with(".epub"));
+            assert!(state.nas.uploads.enqueue(
+                local_book.clone(),
+                place.segments.clone(),
+                Role::Mirror,
+                place.label
+            ));
+            let be = backend(&state).unwrap();
+            let job = state
+                .nas
+                .uploads
+                .run_next_on(&be, &state.nas.index)
+                .await
+                .unwrap();
+            assert_eq!(job.status, tm_remote::UploadStatus::Done);
+            // Folder wasn't listed yet; listing discovers it and `holds` returns true.
+            assert!(!holds(&state, &manga, &ch));
+            assert!(list_manga(&state, manga.id).await.unwrap());
+            assert!(holds(&state, &manga, &ch));
+
+            // Invalidate index and re-list via list_manga
+            state.nas.index.invalidate();
+            assert!(!holds(&state, &manga, &ch));
+            assert!(list_manga(&state, manga.id).await.unwrap());
+            assert!(holds(&state, &manga, &ch));
+
+            // Fetch into remote_mirror cache preserving .epub extension & exact bytes
+            let fetched = fetch_chapter(&state, &manga, &ch)
+                .await
+                .expect("fetched local ebook from NAS");
+            assert_eq!(fetched.extension().and_then(|e| e.to_str()), Some("epub"));
+            assert_eq!(
+                std::fs::read(&fetched).unwrap(),
+                std::fs::read(&local_book).unwrap()
+            );
+
+            // Regular local manga (media_type == 0) remains ineligible for NAS
+            state
+                .db
+                .set_media_type(manga.id, tm_db::media_type::MANGA, None)
+                .unwrap();
+            let comic = state.db.manga(manga.id).unwrap().unwrap();
+            assert!(!holds(&state, &comic, &ch));
+            assert!(fetch_chapter(&state, &comic, &ch).await.is_none());
+        });
     }
 }

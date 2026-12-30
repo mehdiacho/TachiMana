@@ -31,6 +31,9 @@ pub const CHAPTER_READ: &str = "chapter.read";
 pub const CHAPTER_BOOKMARK: &str = "chapter.bookmark";
 pub const HISTORY_READ: &str = "history.read";
 pub const MANGA_VIEWER: &str = "manga.viewer";
+pub const EBOOK_PROGRESS: &str = "ebook.progress";
+pub const EBOOK_BOOKMARK: &str = "ebook.bookmark";
+pub const EBOOK_ANNOTATION: &str = "ebook.annotation";
 
 /// Every kind this app understands. Others are stored and passed on, never applied.
 pub const KINDS: &[&str] = &[
@@ -43,6 +46,9 @@ pub const KINDS: &[&str] = &[
     CHAPTER_BOOKMARK,
     HISTORY_READ,
     MANGA_VIEWER,
+    EBOOK_PROGRESS,
+    EBOOK_BOOKMARK,
+    EBOOK_ANNOTATION,
 ];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -89,18 +95,50 @@ pub enum JournalError {
 
 pub type Result<T> = std::result::Result<T, JournalError>;
 
-/// The identity of a target inside its kind: its names joined in a fixed order, so the same
-/// manga or chapter always gives the same key whatever order the JSON keys came in.
+/// The identity of a target inside its kind: preserves `["sourceId", "mangaUrl", "chapterUrl",
+/// "name"]` in fixed order, then appends `"locator"`, `"syncUuid"`, plus any remaining keys in
+/// sorted order so ebook bookmark/annotation entries never collide on the same chapter.
 pub fn target_key(target: &Value) -> String {
-    ["sourceId", "mangaUrl", "chapterUrl", "name"]
-        .iter()
-        .filter_map(|k| match target.get(*k) {
-            Some(Value::String(s)) => Some(format!("{k}={s}")),
-            Some(Value::Number(n)) => Some(format!("{k}={n}")),
+    const FIXED_ORDER: &[&str] = &[
+        "sourceId",
+        "mangaUrl",
+        "chapterUrl",
+        "name",
+        "locator",
+        "syncUuid",
+    ];
+    let mut parts = Vec::new();
+    let format_kv = |k: &str, v: &Value| -> Option<String> {
+        match v {
+            Value::String(s) => Some(format!("{k}={s}")),
+            Value::Number(n) => Some(format!("{k}={n}")),
+            Value::Bool(b) => Some(format!("{k}={b}")),
             _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("\u{1f}")
+        }
+    };
+    for k in FIXED_ORDER {
+        if let Some(v) = target.get(*k) {
+            if let Some(kv) = format_kv(k, v) {
+                parts.push(kv);
+            }
+        }
+    }
+    if let Some(obj) = target.as_object() {
+        let mut extra: Vec<&str> = obj
+            .keys()
+            .map(String::as_str)
+            .filter(|k| !FIXED_ORDER.contains(k))
+            .collect();
+        extra.sort_unstable();
+        for k in extra {
+            if let Some(v) = obj.get(k) {
+                if let Some(kv) = format_kv(k, v) {
+                    parts.push(kv);
+                }
+            }
+        }
+    }
+    parts.join("\u{1f}")
 }
 
 fn bool_of(v: &Value, k: &str) -> Option<bool> {
@@ -109,6 +147,18 @@ fn bool_of(v: &Value, k: &str) -> Option<bool> {
 
 fn int_of(v: &Value, k: &str) -> Option<i64> {
     v.get(k).and_then(Value::as_i64)
+}
+
+fn fraction_of(v: &Value) -> Option<f64> {
+    let loc = v.get("locator")?;
+    match loc {
+        Value::Object(map) => map.get("fraction").and_then(Value::as_f64),
+        Value::String(s) => serde_json::from_str::<Value>(s)
+            .ok()
+            .and_then(|parsed| parsed.get("fraction").and_then(Value::as_f64)),
+        _ => None,
+    }
+    .filter(|f| f.is_finite())
 }
 
 /// The "who wins" rules of `changes/1`, for an entry that is not a repeat.
@@ -165,6 +215,24 @@ fn tie_goes_to_incoming(h: &Held, e: &Entry) -> bool {
         let (hr, er) = (bool_of(&h.value, "read"), bool_of(&e.value, "read"));
         if hr != er {
             return er == Some(true);
+        }
+        let (hp, ep) = (
+            int_of(&h.value, "lastPageRead"),
+            int_of(&e.value, "lastPageRead"),
+        );
+        if hp != ep {
+            return ep.unwrap_or(0) > hp.unwrap_or(0);
+        }
+    }
+    if e.kind == EBOOK_PROGRESS {
+        let (hr, er) = (bool_of(&h.value, "read"), bool_of(&e.value, "read"));
+        if hr != er {
+            return er == Some(true);
+        }
+        if let (Some(hf), Some(ef)) = (fraction_of(&h.value), fraction_of(&e.value)) {
+            if (ef - hf).abs() > 1e-9 {
+                return ef > hf;
+            }
         }
         let (hp, ep) = (
             int_of(&h.value, "lastPageRead"),
@@ -636,6 +704,86 @@ mod tests {
         assert_ne!(
             target_key(&a),
             target_key(&json!({"sourceId": "1", "mangaUrl": "/m"}))
+        );
+    }
+
+    #[test]
+    fn ebook_target_keys_do_not_collide_and_conflict_rules_hold() {
+        let bm1 = json!({
+            "sourceId": "0",
+            "mangaUrl": "Dune.epub",
+            "chapterUrl": "Dune.epub",
+            "locator": "{\"spineIndex\":1}"
+        });
+        let bm2 = json!({
+            "sourceId": "0",
+            "mangaUrl": "Dune.epub",
+            "chapterUrl": "Dune.epub",
+            "locator": "{\"spineIndex\":2}"
+        });
+        assert_ne!(target_key(&bm1), target_key(&bm2));
+        // Preserves existing 4-key prefix before locator/syncUuid/sorted extras.
+        let ann = json!({
+            "zExtra": "1",
+            "aExtra": "2",
+            "syncUuid": "u-1",
+            "chapterUrl": "Dune.epub",
+            "mangaUrl": "Dune.epub",
+            "sourceId": "0"
+        });
+        assert_eq!(
+            target_key(&ann),
+            "sourceId=0\u{1f}mangaUrl=Dune.epub\u{1f}chapterUrl=Dune.epub\u{1f}syncUuid=u-1\u{1f}aExtra=2\u{1f}zExtra=1"
+        );
+
+        let j = Journal::open_in_memory("pc").unwrap();
+        let prog_target =
+            json!({"sourceId": "0", "mangaUrl": "Dune.epub", "chapterUrl": "Dune.epub"});
+        let e1 = Entry {
+            change_id: "c1".into(),
+            device_id: "phone".into(),
+            at: 1_000,
+            seq: 0,
+            kind: EBOOK_PROGRESS.into(),
+            target: prog_target.clone(),
+            value: json!({"locator": {"fraction": 0.2}, "lastPageRead": 2000, "read": false}),
+        };
+        assert!(j.receive(&e1).unwrap().is_some());
+        // Same timestamp `at`, higher fraction wins!
+        let e2 = Entry {
+            change_id: "c0".into(),
+            device_id: "tablet".into(),
+            at: 1_000,
+            seq: 0,
+            kind: EBOOK_PROGRESS.into(),
+            target: prog_target,
+            value: json!({"locator": {"fraction": 0.5}, "lastPageRead": 5000, "read": false}),
+        };
+        assert!(j.receive(&e2).unwrap().is_some());
+
+        // Tombstone at newer timestamp wins for bookmark & annotation.
+        let bm_live = Entry {
+            change_id: "b1".into(),
+            device_id: "phone".into(),
+            at: 1_000,
+            seq: 0,
+            kind: EBOOK_BOOKMARK.into(),
+            target: bm1.clone(),
+            value: json!({"label": "Ch 1", "excerpt": "ex", "modifiedAt": 1000, "deletedAt": null}),
+        };
+        let bm_del = Entry {
+            change_id: "b2".into(),
+            device_id: "phone".into(),
+            at: 2_000,
+            seq: 0,
+            kind: EBOOK_BOOKMARK.into(),
+            target: bm1,
+            value: json!({"label": "Ch 1", "excerpt": "ex", "modifiedAt": 2000, "deletedAt": 2000}),
+        };
+        assert!(j.receive(&bm_live).unwrap().is_some());
+        assert_eq!(
+            j.receive(&bm_del).unwrap().unwrap()["deletedAt"],
+            json!(2000)
         );
     }
 }

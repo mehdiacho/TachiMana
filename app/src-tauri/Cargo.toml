@@ -24,6 +24,7 @@ percent-encoding = "2"
 tm-core = { path = "../crates/tm-core" }
 tm-db = { path = "../crates/tm-db" }
 tm-archive = { path = "../crates/tm-archive" }
+tm-ebook = { path = "../crates/tm-ebook" }
 tm-local = { path = "../crates/tm-local" }
 tm-cache = { path = "../crates/tm-cache" }
 tm-exthost = { path = "../crates/tm-exthost" }

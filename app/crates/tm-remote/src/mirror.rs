@@ -144,7 +144,8 @@ impl Mirror {
         }
     }
 
-    /// `<sha256 of the joined segments>.cbz` in the cache folder.
+    /// `<sha256 of the joined segments>.<ext>` in the cache folder (preserving ebook extensions,
+    /// defaulting to `.cbz` for manga archives).
     pub fn cache_file_for(&self, segments: &[String]) -> PathBuf {
         self.cache_dir.join(Self::cache_filename_for(segments))
     }
@@ -154,7 +155,11 @@ impl Mirror {
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        format!("{hex}.cbz")
+        let ext = segments
+            .last()
+            .and_then(|s| tm_archive::ebook_extension(s))
+            .unwrap_or("cbz");
+        format!("{hex}.{ext}")
     }
 
     /// Records that a series was opened at `now_epoch` (resets its Idle TTL decay clock).
@@ -274,6 +279,56 @@ impl Mirror {
         index.find_across_sources(&manga_dir, &candidates).is_some()
     }
 
+    /// Where an ebook chapter lives on the NAS, preserving its native extension.
+    pub fn segments_for_ebook(
+        &self,
+        index: &RemoteIndex,
+        c: &ChapterRef<'_>,
+        ebook_format: &str,
+    ) -> Option<Vec<String>> {
+        let manga_dir = names::manga_dir_name(c.manga_title);
+        let candidates =
+            names::ebook_file_names(c.chapter_name, c.scanlator, c.chapter_url, ebook_format);
+        let effective_src = c
+            .source_name
+            .or((c.source_id == 0).then_some(names::LOCAL_SOURCE_NAME));
+        if let Some(src) = effective_src {
+            let source_dir = names::source_dir_name(src);
+            match index.resolve(&source_dir, &manga_dir, &candidates) {
+                Lookup::Found(name) => return Some(vec![source_dir, manga_dir, name]),
+                Lookup::Absent => {}
+                Lookup::Unknown => {
+                    return candidates
+                        .into_iter()
+                        .next()
+                        .map(|n| vec![source_dir, manga_dir, n])
+                }
+            }
+        }
+        index
+            .find_across_sources(&manga_dir, &candidates)
+            .map(|(source_dir, name)| vec![source_dir, manga_dir, name])
+    }
+
+    /// Whether the index knows the NAS holds this ebook.
+    pub fn holds_ebook(&self, index: &RemoteIndex, c: &ChapterRef<'_>, ebook_format: &str) -> bool {
+        let manga_dir = names::manga_dir_name(c.manga_title);
+        let candidates =
+            names::ebook_file_names(c.chapter_name, c.scanlator, c.chapter_url, ebook_format);
+        let effective_src = c
+            .source_name
+            .or((c.source_id == 0).then_some(names::LOCAL_SOURCE_NAME));
+        if let Some(src) = effective_src {
+            if matches!(
+                index.resolve(&names::source_dir_name(src), &manga_dir, &candidates),
+                Lookup::Found(_)
+            ) {
+                return true;
+            }
+        }
+        index.find_across_sources(&manga_dir, &candidates).is_some()
+    }
+
     /// A cached copy, if present (and marks it recently used).
     pub fn cached(&self, segments: &[String]) -> Option<PathBuf> {
         let f = self.cache_file_for(segments);
@@ -327,7 +382,11 @@ impl Mirror {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let part = target.with_extension(format!("cbz.{nonce}.part"));
+        let target_name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("cache");
+        let part = target.with_file_name(format!("{target_name}.{nonce}.part"));
         struct PartGuard(PathBuf);
         impl Drop for PartGuard {
             fn drop(&mut self) {
@@ -394,7 +453,7 @@ impl Mirror {
             .filter_map(|e| {
                 let path = e.path();
                 let name = e.file_name().to_string_lossy().into_owned();
-                if !name.ends_with(".cbz") {
+                if !(name.ends_with(".cbz") || tm_archive::is_ebook(&name)) {
                     return None;
                 }
                 let m = e.metadata().ok()?;
@@ -476,7 +535,7 @@ impl Mirror {
             .filter_map(std::result::Result::ok)
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if !name.ends_with(".cbz") {
+                if !(name.ends_with(".cbz") || tm_archive::is_ebook(&name)) {
                     return None;
                 }
                 let m = e.metadata().ok()?;

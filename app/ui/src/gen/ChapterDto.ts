@@ -12,4 +12,8 @@ downloaded: boolean,
 /**
  * The NAS holds this chapter, as far as the last listing of its folder knows.
  */
-onNas: boolean, };
+onNas: boolean, 
+/**
+ * Optional serialized `ebookLocator` JSON from `chapters.memo`.
+ */
+ebookLocator?: string | null, };

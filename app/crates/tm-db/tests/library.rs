@@ -33,13 +33,13 @@ fn fresh_database_has_kotlin_schema_version() {
     let v: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(v, 30);
-    assert_eq!(SCHEMA_VERSION, 30);
+    assert_eq!(v, 31);
+    assert_eq!(SCHEMA_VERSION, 31);
 }
 
 #[test]
 fn migration_29_to_30_preserves_rows() {
-    // Port of MigrationSelfTest: build current schema, roll back what 29.sqm adds, reopen.
+    // Port of MigrationSelfTest: build current schema, roll back what 29.sqm and 30.sqm add, reopen.
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("migrate.db");
     {
@@ -49,12 +49,16 @@ fn migration_29_to_30_preserves_rows() {
     }
     {
         let c = Connection::open(&p).unwrap();
+        c.execute_batch("DROP TABLE ebook_annotations; DROP TABLE ebook_bookmarks;")
+            .unwrap();
         for col in [
             "notes",
             "version",
             "last_modified_at",
             "favorite_modified_at",
             "memo",
+            "media_type",
+            "ebook_format",
         ] {
             c.execute_batch(&format!("ALTER TABLE mangas DROP COLUMN {col}"))
                 .unwrap();
@@ -75,6 +79,8 @@ fn migration_29_to_30_preserves_rows() {
     assert_eq!(m.memo, "{}");
     assert_eq!(m.version, 0);
     assert_eq!(m.last_modified_at, 0);
+    assert_eq!(m.media_type, 0);
+    assert_eq!(m.ebook_format, None);
     db.write(|c| {
         c.execute(
             "INSERT INTO backup_passthrough(kind, payload) VALUES ('preferences', x'010203')",
@@ -86,13 +92,47 @@ fn migration_29_to_30_preserves_rows() {
 }
 
 #[test]
+fn migration_30_to_31_preserves_rows_and_adds_ebook_tables() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("migrate30.db");
+    {
+        let db = Db::open(&p).unwrap();
+        db.add_to_library(0, &manga("/m30", "Legacy Manga"), &[ch("c1", "Ch 1")])
+            .unwrap();
+    }
+    {
+        let c = Connection::open(&p).unwrap();
+        c.execute_batch(
+            "DROP TABLE ebook_annotations;
+             DROP TABLE ebook_bookmarks;
+             ALTER TABLE mangas DROP COLUMN media_type;
+             ALTER TABLE mangas DROP COLUMN ebook_format;
+             PRAGMA user_version = 30;",
+        )
+        .unwrap();
+    }
+    let db = Db::open(&p).unwrap();
+    let v: i64 = db
+        .conn()
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(v, 31);
+    let lib = db.library().unwrap();
+    assert_eq!(lib.len(), 1);
+    assert_eq!(lib[0].title, "Legacy Manga");
+    assert_eq!(lib[0].media_type, tm_db::media_type::MANGA);
+    assert_eq!(lib[0].ebook_format, None);
+}
+
+#[test]
 fn newer_database_opens_read_only() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("new.db");
     drop(Db::open(&p).unwrap());
     Connection::open(&p)
         .unwrap()
-        .execute_batch("PRAGMA user_version = 31")
+        .execute_batch("PRAGMA user_version = 32")
         .unwrap();
     let db = Db::open(&p).unwrap();
     assert!(db.is_read_only());
@@ -442,4 +482,86 @@ fn track_rows_put_update_delete() {
     );
     db.delete_track(id, tm_db::ANILIST_SYNC_ID).unwrap();
     assert!(db.tracks(id).unwrap().is_empty());
+}
+
+#[test]
+fn ebook_bookmarks_and_annotations_crud_and_tombstones() {
+    let db = Db::open_in_memory().unwrap();
+    let m = db
+        .add_to_library(0, &manga("Dune.epub", "Dune"), &[ch("Dune.epub", "Dune")])
+        .unwrap();
+    db.set_media_type(m, tm_db::media_type::EBOOK, Some("epub"))
+        .unwrap();
+    let stored = db.manga(m).unwrap().unwrap();
+    assert!(stored.is_ebook());
+    assert_eq!(stored.ebook_format.as_deref(), Some("epub"));
+
+    let c_id = db.chapters(m).unwrap()[0].id;
+    let loc = r#"{"spineIndex":1,"charOffset":42,"fraction":0.25}"#;
+    let bm = db
+        .upsert_ebook_bookmark(&tm_db::NewEbookBookmark {
+            manga_id: m,
+            chapter_id: c_id,
+            locator: loc,
+            label: "Chapter 2",
+            excerpt: "Fear is the mind-killer.",
+            created_at: 1_000,
+            modified_at: 1_000,
+            deleted_at: None,
+        })
+        .unwrap();
+    assert_eq!(db.ebook_bookmarks(m).unwrap().len(), 1);
+    assert_eq!(db.ebook_bookmarks_for_chapter(c_id).unwrap().len(), 1);
+
+    // Older modified_at is ignored; newer overwrites.
+    db.upsert_ebook_bookmark(&tm_db::NewEbookBookmark {
+        manga_id: m,
+        chapter_id: c_id,
+        locator: loc,
+        label: "Stale",
+        excerpt: "",
+        created_at: 500,
+        modified_at: 500,
+        deleted_at: None,
+    })
+    .unwrap();
+    assert_eq!(db.ebook_bookmarks(m).unwrap()[0].label, "Chapter 2");
+
+    db.soft_delete_ebook_bookmark(bm.id, 2_000).unwrap();
+    assert!(db.ebook_bookmarks(m).unwrap().is_empty());
+
+    let ann = db
+        .upsert_ebook_annotation(&tm_db::NewEbookAnnotation {
+            sync_uuid: "ann-uuid-1",
+            manga_id: m,
+            chapter_id: c_id,
+            locator_start: r#"{"spineIndex":1,"charOffset":10,"fraction":0.1}"#,
+            locator_end: r#"{"spineIndex":1,"charOffset":30,"fraction":0.12}"#,
+            selected_text: "I must not fear.",
+            note: "Litany",
+            color: "yellow",
+            created_at: 1_000,
+            modified_at: 1_000,
+            deleted_at: None,
+        })
+        .unwrap();
+    assert_eq!(ann.color, "yellow");
+    assert_eq!(db.ebook_annotations(m).unwrap().len(), 1);
+
+    db.update_ebook_annotation("ann-uuid-1", "Updated note", "blue", 1_500)
+        .unwrap();
+    let updated = db.ebook_annotation_by_uuid("ann-uuid-1").unwrap().unwrap();
+    assert_eq!(updated.note, "Updated note");
+    assert_eq!(updated.color, "blue");
+
+    db.soft_delete_ebook_annotation("ann-uuid-1", 2_500)
+        .unwrap();
+    assert!(db.ebook_annotations(m).unwrap().is_empty());
+    assert_eq!(
+        db.ebook_annotation_by_uuid("ann-uuid-1")
+            .unwrap()
+            .unwrap()
+            .deleted_at,
+        Some(2_500)
+    );
 }

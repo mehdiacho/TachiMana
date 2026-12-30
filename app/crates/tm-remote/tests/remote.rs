@@ -421,3 +421,68 @@ fn listing_parser_handles_entities_and_full_urls() {
     assert_eq!((e[1].name.as_str(), e[1].is_dir), ("Sub", true));
     assert!(tm_remote::webdav::parse_multistatus(b"<a><b></a>", "/").is_err());
 }
+
+#[tokio::test]
+async fn ebook_upload_and_mirror_preserve_native_extension_and_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let downloads = tmp.path().join("downloads");
+    let local_root = tmp.path().join("local");
+    std::fs::create_dir_all(&downloads).unwrap();
+    std::fs::create_dir_all(&local_root).unwrap();
+
+    let epub_bytes = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../tests/fixtures/ebooks/sample.epub"),
+    )
+    .unwrap();
+    let book_path = local_root.join("Dune.epub");
+    std::fs::write(&book_path, &epub_bytes).unwrap();
+
+    let srv = support::start().await;
+    let d = dav(&srv.base);
+    let index = RemoteIndex::open(tmp.path().join("idx.json"));
+    let q = UploadQueue::open_with_local(tmp.path().join("uploads.json"), &downloads, &local_root);
+
+    let segs_epub = segs(&[tm_remote::names::LOCAL_SOURCE_NAME, "Dune", "Dune.epub"]);
+    assert!(q.enqueue(
+        book_path.clone(),
+        segs_epub.clone(),
+        Role::Mirror,
+        "Dune".into()
+    ));
+    let done = q.run_next(&d, &index).await.unwrap();
+    assert_eq!(done.status, UploadStatus::Done, "{:?}", done.error);
+    assert!(book_path.exists(), "mirror keeps local ebook");
+    let remote = srv.file("/webdav/Local source/Dune/Dune.epub").unwrap();
+    assert_eq!(remote, epub_bytes, "ebook uploaded raw without pack_cbz");
+
+    let mirror = Mirror::new(tmp.path().join("cache"), 2048);
+    let cache_path = mirror.cache_file_for(&segs_epub);
+    assert_eq!(
+        cache_path.extension().and_then(|e| e.to_str()),
+        Some("epub")
+    );
+
+    let ch = ChapterRef {
+        source_name: None,
+        source_id: 0,
+        manga_title: "Dune",
+        chapter_name: "Dune",
+        scanlator: None,
+        chapter_url: "Dune.epub",
+    };
+    index
+        .refresh(&d, tm_remote::names::LOCAL_SOURCE_NAME, "Dune")
+        .await
+        .unwrap();
+    assert!(mirror.holds_ebook(&index, &ch, "epub"));
+    let resolved = mirror.segments_for_ebook(&index, &ch, "epub").unwrap();
+    assert_eq!(resolved, segs_epub);
+
+    let fetched = mirror
+        .fetch(&d, &resolved, |_, _| ())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(fetched, cache_path);
+    assert_eq!(std::fs::read(&fetched).unwrap(), epub_bytes);
+}

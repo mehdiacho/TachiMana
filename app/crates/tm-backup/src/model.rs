@@ -101,6 +101,12 @@ pub struct BackupManga {
     /// Mihon declares this `bytes` holding a JSON object; `string` is the same wire type.
     #[prost(string, optional, tag = "112", default = "{}")]
     pub memo: Option<String>,
+    /// TachiMana / Mihon ebook extension: 0 = manga, 1 = ebook.
+    #[prost(int32, tag = "902")]
+    pub media_type: i32,
+    /// TachiMana / Mihon ebook extension: "epub" | "pdf" | "fb2" | "mobi" | "azw3" | "txt".
+    #[prost(string, optional, tag = "903")]
+    pub ebook_format: Option<String>,
 }
 
 impl BackupManga {
@@ -149,6 +155,51 @@ pub struct BackupChapter {
     /// backup. Never means "the files are in this backup".
     #[prost(bool, optional, tag = "900")]
     pub downloaded: Option<bool>,
+    /// TachiMana / Mihon ebook extension: canonical sub-chapter locator JSON.
+    #[prost(string, optional, tag = "902")]
+    pub ebook_locator: Option<String>,
+    #[prost(message, repeated, tag = "903")]
+    pub ebook_bookmarks: Vec<BackupEbookBookmark>,
+    #[prost(message, repeated, tag = "904")]
+    pub ebook_annotations: Vec<BackupEbookAnnotation>,
+}
+
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct BackupEbookBookmark {
+    #[prost(string, optional, tag = "1")]
+    pub locator: Option<String>,
+    #[prost(string, tag = "2")]
+    pub label: String,
+    #[prost(string, tag = "3")]
+    pub excerpt: String,
+    #[prost(int64, optional, tag = "4")]
+    pub created_at: Option<i64>,
+    #[prost(int64, optional, tag = "5")]
+    pub modified_at: Option<i64>,
+    #[prost(int64, optional, tag = "6")]
+    pub deleted_at: Option<i64>,
+}
+
+#[derive(Clone, PartialEq, Eq, Message)]
+pub struct BackupEbookAnnotation {
+    #[prost(string, optional, tag = "1")]
+    pub sync_uuid: Option<String>,
+    #[prost(string, optional, tag = "2")]
+    pub locator_start: Option<String>,
+    #[prost(string, optional, tag = "3")]
+    pub locator_end: Option<String>,
+    #[prost(string, optional, tag = "4")]
+    pub selected_text: Option<String>,
+    #[prost(string, tag = "5")]
+    pub note: String,
+    #[prost(string, tag = "6")]
+    pub color: String,
+    #[prost(int64, optional, tag = "7")]
+    pub created_at: Option<i64>,
+    #[prost(int64, optional, tag = "8")]
+    pub modified_at: Option<i64>,
+    #[prost(int64, optional, tag = "9")]
+    pub deleted_at: Option<i64>,
 }
 
 impl BackupChapter {
