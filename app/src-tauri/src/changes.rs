@@ -269,6 +269,83 @@ pub fn viewer(state: &AppState, manga_id: i64) {
     );
 }
 
+/// Ebook reading progress and sub-chapter locator changed.
+pub fn ebook_progress(state: &AppState, chapter_id: i64) {
+    let Ok(Some(ch)) = state.db.chapter(chapter_id) else {
+        return;
+    };
+    let Ok(Some(m)) = state.db.manga(ch.manga_id) else {
+        return;
+    };
+    let locator_val = crate::ebook::extract_ebook_locator(&ch.memo)
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .unwrap_or(Value::Null);
+    state.sync.changes.write(
+        j::EBOOK_PROGRESS,
+        chapter_target(&m, &ch.url),
+        json!({
+            "locator": locator_val,
+            "lastPageRead": ch.last_page_read,
+            "read": ch.read,
+        }),
+    );
+}
+
+/// An ebook bookmark was created, updated, or soft-deleted.
+pub fn ebook_bookmark(state: &AppState, b: &tm_db::EbookBookmark) {
+    let Ok(Some(ch)) = state.db.chapter(b.chapter_id) else {
+        return;
+    };
+    let Ok(Some(m)) = state.db.manga(b.manga_id) else {
+        return;
+    };
+    state.sync.changes.write(
+        j::EBOOK_BOOKMARK,
+        json!({
+            "sourceId": m.source.to_string(),
+            "mangaUrl": m.url,
+            "chapterUrl": ch.url,
+            "locator": b.locator,
+        }),
+        json!({
+            "label": b.label,
+            "excerpt": b.excerpt,
+            "createdAt": b.created_at,
+            "modifiedAt": b.modified_at,
+            "deletedAt": b.deleted_at,
+        }),
+    );
+}
+
+/// An ebook highlight/note annotation was created, updated, or soft-deleted.
+pub fn ebook_annotation(state: &AppState, a: &tm_db::EbookAnnotation) {
+    let Ok(Some(ch)) = state.db.chapter(a.chapter_id) else {
+        return;
+    };
+    let Ok(Some(m)) = state.db.manga(a.manga_id) else {
+        return;
+    };
+    state.sync.changes.write(
+        j::EBOOK_ANNOTATION,
+        json!({
+            "sourceId": m.source.to_string(),
+            "mangaUrl": m.url,
+            "chapterUrl": ch.url,
+            "syncUuid": a.sync_uuid,
+        }),
+        json!({
+            "locatorStart": a.locator_start,
+            "locatorEnd": a.locator_end,
+            "selectedText": a.selected_text,
+            "note": a.note,
+            "color": a.color,
+            "createdAt": a.created_at,
+            "modifiedAt": a.modified_at,
+            "deletedAt": a.deleted_at,
+        }),
+    );
+}
+
 // ---------------------------------------------------------------------------------------------
 // Applying a linked device's entries
 // ---------------------------------------------------------------------------------------------
@@ -395,6 +472,100 @@ pub fn apply(db: &Db, e: &Entry, value: &Value) -> Result<(), tm_db::DbError> {
             ) {
                 db.set_viewer(m.id, v)?;
             }
+        }
+        j::EBOOK_PROGRESS => {
+            let Some(ch) = find_chapter(db, t) else {
+                return Ok(());
+            };
+            let read = value
+                .get("read")
+                .and_then(Value::as_bool)
+                .unwrap_or(ch.read);
+            let page = value
+                .get("lastPageRead")
+                .and_then(Value::as_i64)
+                .unwrap_or(ch.last_page_read)
+                .max(0);
+            db.mark_progress(ch.id, page, ch.pages_left, read)?;
+            if let Some(loc) = value.get("locator").filter(|v| !v.is_null()) {
+                let loc_val = match loc {
+                    Value::String(s) => serde_json::from_str::<Value>(s)
+                        .unwrap_or_else(|_| Value::String(s.clone())),
+                    other => other.clone(),
+                };
+                let merged = crate::ebook::merge_ebook_locator(&ch.memo, &loc_val);
+                db.set_chapter_memo(ch.id, &merged)?;
+            }
+        }
+        j::EBOOK_BOOKMARK => {
+            let Some(ch) = find_chapter(db, t) else {
+                return Ok(());
+            };
+            let Some(locator) = str_of(t, "locator").filter(|s| !s.trim().is_empty()) else {
+                return Ok(());
+            };
+            let label = str_of(value, "label").unwrap_or("");
+            let excerpt = str_of(value, "excerpt").unwrap_or("");
+            let modified_at = value
+                .get("modifiedAt")
+                .and_then(Value::as_i64)
+                .unwrap_or(e.at);
+            let created_at = value
+                .get("createdAt")
+                .and_then(Value::as_i64)
+                .unwrap_or(modified_at);
+            let deleted_at = value.get("deletedAt").and_then(Value::as_i64);
+            db.upsert_ebook_bookmark(&tm_db::NewEbookBookmark {
+                manga_id: ch.manga_id,
+                chapter_id: ch.id,
+                locator,
+                label,
+                excerpt,
+                created_at,
+                modified_at,
+                deleted_at,
+            })?;
+        }
+        j::EBOOK_ANNOTATION => {
+            let Some(ch) = find_chapter(db, t) else {
+                return Ok(());
+            };
+            let Some(sync_uuid) = str_of(t, "syncUuid").filter(|s| !s.trim().is_empty()) else {
+                return Ok(());
+            };
+            let (Some(locator_start), Some(locator_end)) = (
+                str_of(value, "locatorStart").filter(|s| !s.trim().is_empty()),
+                str_of(value, "locatorEnd").filter(|s| !s.trim().is_empty()),
+            ) else {
+                return Ok(());
+            };
+            let selected_text = str_of(value, "selectedText").unwrap_or("");
+            let note = str_of(value, "note").unwrap_or("");
+            let color = str_of(value, "color")
+                .filter(|c| !c.trim().is_empty())
+                .unwrap_or("yellow");
+            let modified_at = value
+                .get("modifiedAt")
+                .and_then(Value::as_i64)
+                .unwrap_or(e.at);
+            let created_at = value
+                .get("createdAt")
+                .and_then(Value::as_i64)
+                .unwrap_or(modified_at);
+            let deleted_at = value.get("deletedAt").and_then(Value::as_i64);
+            db.upsert_ebook_annotation(&tm_db::NewEbookAnnotation {
+                sync_uuid,
+                manga_id: ch.manga_id,
+                chapter_id: ch.id,
+                locator_start,
+                locator_end,
+                selected_text,
+                note,
+                color,
+                created_at,
+                modified_at,
+                deleted_at,
+            })?;
         }
         _ => {}
     }
@@ -950,5 +1121,125 @@ mod tests {
         );
         assert_eq!(source_of(&json!({"sourceId": 12})), Some(12));
         assert_eq!(source_of(&json!({"sourceId": "x"})), None);
+    }
+
+    #[test]
+    fn ebook_progress_bookmark_and_annotation_changes_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state =
+            AppState::open(tm_core::AppPaths::at(tmp.path().join("pc_data")).unwrap()).unwrap();
+        let (mid, _) = state
+            .db
+            .upsert_online(
+                0,
+                &SourceManga {
+                    url: "Dune.epub".into(),
+                    title: "Dune".into(),
+                    ..Default::default()
+                },
+                &[tm_db::SourceChapter {
+                    url: "Dune.epub".into(),
+                    name: "Dune".into(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        state.db.set_favorite(mid, true).unwrap();
+        state
+            .db
+            .set_media_type(mid, tm_db::media_type::EBOOK, Some("epub"))
+            .unwrap();
+        let ch = state.db.chapters(mid).unwrap().remove(0);
+
+        // Emit from pc_state
+        let loc = r#"{"spineIndex":2,"charOffset":150,"fraction":0.45}"#;
+        crate::ebook::save_ebook_progress_inner(
+            &state,
+            &crate::dto::EbookProgressDto {
+                chapter_id: ch.id,
+                last_page_read: 4500,
+                pages_left: 5500,
+                read: false,
+                locator_json: Some(loc.to_owned()),
+            },
+        )
+        .unwrap();
+        let bm = crate::ebook::upsert_bookmark_inner(
+            &state,
+            &crate::dto::EbookBookmarkUpsertDto {
+                manga_id: mid,
+                chapter_id: ch.id,
+                locator: loc.to_owned(),
+                label: "Ch 3".into(),
+                excerpt: "Spice must flow".into(),
+            },
+        )
+        .unwrap();
+        let ann = crate::ebook::upsert_annotation_inner(
+            &state,
+            &crate::dto::EbookAnnotationUpsertDto {
+                sync_uuid: Some("ann-1".into()),
+                manga_id: mid,
+                chapter_id: ch.id,
+                locator_start: loc.to_owned(),
+                locator_end: r#"{"spineIndex":2,"charOffset":180,"fraction":0.46}"#.into(),
+                selected_text: "Fear is the mind-killer".into(),
+                note: "Litany".into(),
+                color: "blue".into(),
+            },
+        )
+        .unwrap();
+
+        let pc_jr = state.sync.changes.journal.as_ref().unwrap();
+        let page = pc_jr.after(0, "phone", 50).unwrap();
+        assert!(page.changes.iter().any(|e| e.kind == j::EBOOK_PROGRESS));
+        assert!(page.changes.iter().any(|e| e.kind == j::EBOOK_BOOKMARK));
+        assert!(page.changes.iter().any(|e| e.kind == j::EBOOK_ANNOTATION));
+
+        // Apply on a separate peer DB + journal
+        let (peer_db, peer_jr) = (
+            Db::open_in_memory().unwrap(),
+            Journal::open_in_memory("phone").unwrap(),
+        );
+        let peer_mid = peer_db
+            .add_to_library(
+                0,
+                &SourceManga {
+                    url: "Dune.epub".into(),
+                    title: "Dune".into(),
+                    ..Default::default()
+                },
+                &[tm_db::SourceChapter {
+                    url: "Dune.epub".into(),
+                    name: "Dune".into(),
+                    ..Default::default()
+                }],
+            )
+            .unwrap();
+        let peer_ch = peer_db.chapters(peer_mid).unwrap().remove(0);
+
+        assert_eq!(take(&peer_db, &peer_jr, &page.changes), page.changes.len());
+        let peer_ch_after = peer_db.chapter(peer_ch.id).unwrap().unwrap();
+        assert_eq!(peer_ch_after.last_page_read, 4500);
+        assert!(crate::ebook::extract_ebook_locator(&peer_ch_after.memo).is_some());
+        let peer_bms = peer_db.ebook_bookmarks(peer_mid).unwrap();
+        assert_eq!(peer_bms.len(), 1);
+        assert_eq!(peer_bms[0].label, "Ch 3");
+        let peer_anns = peer_db.ebook_annotations(peer_mid).unwrap();
+        assert_eq!(peer_anns.len(), 1);
+        assert_eq!(peer_anns[0].note, "Litany");
+        assert_eq!(peer_anns[0].color, "blue");
+
+        // Now delete bookmark & annotation on pc and sync tombstones to peer
+        let head = page.next;
+        crate::ebook::delete_bookmark_inner(&state, Some(bm.id), None, None).unwrap();
+        crate::ebook::delete_annotation_inner(&state, &ann.sync_uuid).unwrap();
+        let del_page = pc_jr.after(head, "phone", 50).unwrap();
+        assert_eq!(
+            take(&peer_db, &peer_jr, &del_page.changes),
+            del_page.changes.len()
+        );
+        assert!(peer_db.ebook_bookmarks(peer_mid).unwrap().is_empty());
+        assert!(peer_db.ebook_annotations(peer_mid).unwrap().is_empty());
     }
 }

@@ -7,6 +7,7 @@ export type Screen = "library" | "updates" | "recents" | "browse" | "downloads" 
 export interface ReaderTarget {
   mangaId: number;
   chapterId: number;
+  initialLocator?: string | null;
 }
 
 interface UiState {

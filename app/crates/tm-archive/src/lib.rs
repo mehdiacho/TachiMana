@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub const MAX_PAGE_BYTES: u64 = 200 * 1024 * 1024;
 
 pub const SUPPORTED_ARCHIVES: &[&str] = &["zip", "cbz", "cbr", "rar", "7z", "cb7", "tar", "cbt"];
+pub const EBOOK_EXTS: &[&str] = &["epub", "pdf", "fb2", "fb2.zip", "mobi", "azw3", "txt"];
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "jxl"];
 const ZIP_EXTS: &[&str] = &["zip", "cbz"];
 
@@ -61,10 +62,50 @@ pub fn is_image(name: &str) -> bool {
     IMAGE_EXTS.contains(&ext_of(name).as_str())
 }
 
+/// Canonical extension for a supported ebook filename (case-insensitive), including `.fb2.zip`.
+pub fn ebook_extension(name: &str) -> Option<&'static str> {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower == "fb2.zip" || lower.ends_with(".fb2.zip") {
+        return Some("fb2.zip");
+    }
+    match ext_of(&lower).as_str() {
+        "epub" => Some("epub"),
+        "pdf" => Some("pdf"),
+        "fb2" => Some("fb2"),
+        "mobi" => Some("mobi"),
+        "azw3" => Some("azw3"),
+        "txt" => Some("txt"),
+        _ => None,
+    }
+}
+
+pub fn is_ebook(name: &str) -> bool {
+    ebook_extension(name).is_some()
+}
+
+pub fn is_ebook_path(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(is_ebook)
+}
+
+pub fn ebook_mime_type(name: &str) -> &'static str {
+    match ebook_extension(name) {
+        Some("epub") => "application/epub+zip",
+        Some("pdf") => "application/pdf",
+        Some("fb2") => "application/x-fictionbook+xml",
+        Some("fb2.zip") => "application/x-zip-compressed-fb2",
+        Some("mobi") => "application/x-mobipocket-ebook",
+        Some("azw3") => "application/vnd.amazon.ebook",
+        Some("txt") => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
 pub fn is_supported_archive(path: &Path) -> bool {
     path.file_name()
         .and_then(|n| n.to_str())
-        .is_some_and(|n| SUPPORTED_ARCHIVES.contains(&ext_of(n).as_str()))
+        .is_some_and(|n| !is_ebook(n) && SUPPORTED_ARCHIVES.contains(&ext_of(n).as_str()))
 }
 
 /// A folder, or a zip-family archive (RAR/7z are recognised but not yet readable).
@@ -73,7 +114,7 @@ pub fn is_readable(path: &Path) -> bool {
         || path
             .file_name()
             .and_then(|n| n.to_str())
-            .is_some_and(|n| ZIP_EXTS.contains(&ext_of(n).as_str()))
+            .is_some_and(|n| !is_ebook(n) && ZIP_EXTS.contains(&ext_of(n).as_str()))
 }
 
 /// Page names of a chapter in reading (natural) order.
@@ -350,5 +391,27 @@ mod tests {
         std::fs::write(&bad, b"not a zip").unwrap();
         assert!(page_names(&bad).is_err());
         assert!(read_page(&bad, "1.jpg").is_err());
+    }
+
+    #[test]
+    fn ebook_detection_and_mime_types() {
+        assert_eq!(ebook_extension("Book.EPUB"), Some("epub"));
+        assert_eq!(ebook_extension("Novel.fb2.zip"), Some("fb2.zip"));
+        assert_eq!(ebook_extension("Paper.PDF"), Some("pdf"));
+        assert_eq!(ebook_extension("Story.fb2"), Some("fb2"));
+        assert_eq!(ebook_extension("Kindle.mobi"), Some("mobi"));
+        assert_eq!(ebook_extension("Kindle.AZW3"), Some("azw3"));
+        assert_eq!(ebook_extension("Notes.txt"), Some("txt"));
+        assert_eq!(ebook_extension("Chapter 1.cbz"), None);
+        assert!(is_ebook("A.epub"));
+        assert!(is_ebook("B.FB2.ZIP"));
+        assert!(!is_ebook("C.cbz"));
+        assert!(!is_ebook("D.zip"));
+        assert!(!is_readable(Path::new("B.fb2.zip")));
+        assert!(!is_supported_archive(Path::new("B.fb2.zip")));
+        assert_eq!(ebook_mime_type("a.epub"), "application/epub+zip");
+        assert_eq!(ebook_mime_type("a.pdf"), "application/pdf");
+        assert_eq!(ebook_mime_type("a.txt"), "text/plain; charset=utf-8");
+        assert_eq!(ebook_mime_type("a.cbz"), "application/octet-stream");
     }
 }

@@ -11,6 +11,7 @@ import type { Dest } from "../../gen/Dest";
 import type { LinkDto } from "../../gen/LinkDto";
 import type { PhoneJobDto } from "../../gen/PhoneJobDto";
 import { useAction } from "../../hooks/useAction";
+import o from "../../components/OneUi9.module.css";
 import b from "../Browse/Browse.module.css";
 import s from "./Downloads.module.css";
 
@@ -84,7 +85,9 @@ function PhoneQueue({ link }: { link: LinkDto }) {
   return (
     <div className={s.phone} aria-label={`${phone}'s queue`}>
       <div className={s.head} style={{ marginBottom: 0 }}>
-        <Smartphone size={18} aria-hidden />
+        <span className={o.iconBadge}>
+          <Smartphone size={18} aria-hidden />
+        </span>
         <span className={b.itemTitle}>
           On {phone}
           {d && !d.error ? ` · ${d.total} queued` : ""}
@@ -107,7 +110,7 @@ function PhoneQueue({ link }: { link: LinkDto }) {
       ) : (
         <>
           {items.length > 0 && (
-            <div role="list" aria-label={`Queued on ${phone}`}>
+            <div role="list" aria-label={`Queued on ${phone}`} className={s.innerList}>
               {shown.map((i, n) => (
                 <div key={n} className={b.item} role="listitem">
                   <span className={b.itemText}>
@@ -156,7 +159,7 @@ function PhoneQueue({ link }: { link: LinkDto }) {
         </>
       )}
       {jobs.length > 0 && (
-        <div role="list" aria-label={`Downloading for ${phone}`}>
+        <div role="list" aria-label={`Downloading for ${phone}`} className={s.innerList}>
           <div className={b.itemSub}>
             {working > 0 ? `${working} in progress for ${phone}` : `Done for ${phone}`}
             {d && d.unsentEvents > 0 ? ` · ${phone} hasn't been told about ${d.unsentEvents} yet` : ""}

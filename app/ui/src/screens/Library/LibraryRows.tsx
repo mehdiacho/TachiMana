@@ -5,13 +5,18 @@ import * as Ctx from "@radix-ui/react-context-menu";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../../api/commands";
+import { keys, queryClient, useSettings } from "../../api/queries";
+import { isOneUi9Theme } from "../../components/Shell";
 import { Cover, UnreadBadge } from "../../components/ui";
 import type { LibraryEntryDto } from "../../gen/LibraryEntryDto";
-import type { LibrarySection } from "../../lib/libraryView";
+import { continueTarget } from "../../lib/chapters";
+import { ebookFormatBadge, isBookEntry, type LibrarySection } from "../../lib/libraryView";
+import { useUi } from "../../store/ui";
 import { EntryMenu } from "./EntryMenu";
 import s from "./Library.module.css";
 
-const ROW_H = 69;
+const ROW_H = 72;
 const HEAD_H = 40;
 const GAP = 8;
 /** The narrowest a cover gets before the grid drops a column. */
@@ -20,7 +25,7 @@ const MIN_CELL = 104;
 type Item =
   | { kind: "head"; section: LibrarySection; folded: boolean }
   /** One list row, or one row of the grid. `first` is the position of its first manga. */
-  | { kind: "row"; entries: LibraryEntryDto[]; first: number };
+  | { kind: "row"; entries: LibraryEntryDto[]; first: number; groupFirst: boolean; groupLast: boolean };
 
 /** How many covers fit across `width`. */
 export function gridColumns(width: number): number {
@@ -34,7 +39,7 @@ export function layOut(sections: LibrarySection[] | null, flat: LibraryEntryDto[
     const per = Math.max(1, cols);
     for (let i = 0; i < entries.length; i += per) {
       const chunk = entries.slice(i, i + per);
-      items.push({ kind: "row", entries: chunk, first });
+      items.push({ kind: "row", entries: chunk, first, groupFirst: false, groupLast: false });
       first += chunk.length;
     }
   };
@@ -45,6 +50,12 @@ export function layOut(sections: LibrarySection[] | null, flat: LibraryEntryDto[
       items.push({ kind: "head", section, folded: isFolded });
       if (!isFolded) add(section.entries);
     }
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it?.kind !== "row") continue;
+    it.groupFirst = items[i - 1]?.kind !== "row";
+    it.groupLast = items[i + 1]?.kind !== "row";
+  }
   return items;
 }
 
@@ -71,6 +82,9 @@ export function LibraryRows({
   picked: ReadonlySet<number>;
   onPicked: (next: Set<number>) => void;
 }) {
+  const settings = useSettings();
+  const oneUi9 = isOneUi9Theme(settings.data?.theme);
+  const openReader = useUi((u) => u.openReader);
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(320);
   useEffect(() => {
@@ -188,6 +202,28 @@ export function LibraryRows({
     move(to);
   };
 
+  const quickOpen = async (ev: React.MouseEvent, entry: LibraryEntryDto) => {
+    ev.stopPropagation();
+    onSelect(entry.manga.id);
+    if (entry.lastRead <= 0) return;
+    try {
+      const detail = await queryClient.fetchQuery({
+        queryKey: keys.detail(entry.manga.id),
+        queryFn: () => api.mangaDetail(entry.manga.id),
+      });
+      const target = continueTarget(detail.chapters, detail.manga.isLocal);
+      if (target) {
+        openReader({
+          mangaId: entry.manga.id,
+          chapterId: target.id,
+          initialLocator: target.ebookLocator ?? null,
+        });
+      }
+    } catch {
+      // Selection already opened the detail view.
+    }
+  };
+
   return (
     <div ref={ref} className={s.scroller} role="listbox" aria-label="Library" onKeyDown={onKeyDown}>
       <div style={{ height: v.getTotalSize(), position: "relative" }}>
@@ -215,29 +251,57 @@ export function LibraryRows({
           if (!grid) {
             const e = it.entries[0];
             if (!e) return null;
+            const isBook = isBookEntry(e);
+            const formatLabel = ebookFormatBadge(e.manga, e.latestChapter);
+            const sub = isBook
+              ? [e.manga.author, formatLabel].filter(Boolean).join(" · ") || (e.manga.isLocal ? "Local" : "")
+              : oneUi9
+                ? [e.latestChapter ?? e.manga.author ?? (e.manga.isLocal ? "Local" : null), e.unread > 0 ? `${e.unread} unread` : null]
+                    .filter(Boolean)
+                    .join(" · ")
+                : (e.latestChapter ?? e.manga.author ?? (e.manga.isLocal ? "Local" : ""));
             return (
               <Ctx.Root key={`r${it.first}`}>
               <Ctx.Trigger asChild>
-              <button
-                type="button"
+              <div
                 role="option"
+                tabIndex={0}
                 aria-selected={selected === e.manga.id}
                 className={s.row}
                 data-selected={selected === e.manga.id}
                 data-picked={picked.has(e.manga.id)}
+                data-group-first={it.groupFirst ? "true" : "false"}
+                data-group-last={it.groupLast ? "true" : "false"}
                 data-pos={it.first}
                 style={{ ...style, height: ROW_H }}
                 onClick={(ev) => click(ev, it.first, e.manga.id)}
+                onKeyDown={(ev) => {
+                  if (ev.target === ev.currentTarget && (ev.key === "Enter" || ev.key === " ")) {
+                    ev.preventDefault();
+                    onSelect(e.manga.id);
+                  }
+                }}
               >
-                <Cover mangaId={e.manga.id} version={e.manga.coverVersion} title={e.manga.title} width={40} height={57} />
+                <Cover className={s.rowCover} mangaId={e.manga.id} version={e.manga.coverVersion} title={e.manga.title} width={40} height={56} />
                 <span className={s.rowText}>
                   <span className={s.rowTitle}>{e.manga.title}</span>
-                  <span className={s.rowSub}>{e.latestChapter ?? e.manga.author ?? (e.manga.isLocal ? "Local" : "")}</span>
+                  <span className={s.rowSub}>{sub}</span>
                 </span>
-                <span className={s.rowBadges}>
-                  <UnreadBadge count={e.unread} />
-                </span>
-              </button>
+                {oneUi9 ? (
+                  <button
+                    type="button"
+                    className={s.rowAction}
+                    data-resume={e.lastRead > 0 ? "true" : "false"}
+                    onClick={(ev) => void quickOpen(ev, e)}
+                  >
+                    {e.lastRead > 0 ? "Resume" : "Open"}
+                  </button>
+                ) : (
+                  <span className={s.rowBadges}>
+                    <UnreadBadge count={e.unread} />
+                  </span>
+                )}
+              </div>
               </Ctx.Trigger>
               <Ctx.Portal>
                 <EntryMenu
@@ -253,7 +317,10 @@ export function LibraryRows({
           }
           return (
             <div key={`g${it.first}`} className={s.gridRow} style={{ ...style, ["--cols" as string]: cols }}>
-              {it.entries.map((e, n) => (
+              {it.entries.map((e, n) => {
+                const isBook = isBookEntry(e);
+                const formatLabel = ebookFormatBadge(e.manga, e.latestChapter);
+                return (
                 <Ctx.Root key={e.manga.id}>
                 <Ctx.Trigger asChild>
                 <button
@@ -269,9 +336,17 @@ export function LibraryRows({
                 >
                   <Cover className={s.cellCover} mangaId={e.manga.id} version={e.manga.coverVersion} title={e.manga.title} />
                   <span className={s.cellBadges}>
-                    <UnreadBadge count={e.unread} />
+                    {isBook ? (
+                      formatLabel ? <span className={s.formatBadge}>{formatLabel}</span> : <span />
+                    ) : (
+                      <UnreadBadge count={e.unread} />
+                    )}
+                    {e.downloaded && <span className={s.downloadedDot} title="Downloaded" aria-label="Downloaded" />}
                   </span>
-                  <span className={s.cellTitle}>{e.manga.title}</span>
+                  <span className={s.cellFooter}>
+                    <span className={s.cellTitle}>{e.manga.title}</span>
+                    {isBook && e.manga.author && <span className={s.cellSub}>{e.manga.author}</span>}
+                  </span>
                 </button>
                 </Ctx.Trigger>
                 <Ctx.Portal>
@@ -284,7 +359,8 @@ export function LibraryRows({
                   />
                 </Ctx.Portal>
                 </Ctx.Root>
-              ))}
+                );
+              })}
             </div>
           );
         })}

@@ -1,0 +1,22 @@
+[package]
+name = "tm-ebook"
+description = "Pure-Rust ebook parsers (EPUB, PDF, FB2, MOBI, AZW3, TXT), sanitization, DRM detection, search, and locators"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.22"
+lopdf.workspace = true
+quick-xml = "0.42"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile.workspace = true

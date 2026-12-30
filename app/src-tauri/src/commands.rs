@@ -419,6 +419,14 @@ fn ui_settings(s: &tm_core::Settings) -> UiSettings {
         rotated: s.bool(keys::ROTATED),
         cloudflare_bypass_enabled: s.bool(keys::CLOUDFLARE_BYPASS_ENABLED),
         show_nsfw_sources: s.bool(keys::SHOW_NSFW_SOURCES),
+        ebook_font_family: Some(s.string(keys::EBOOK_FONT_FAMILY)),
+        ebook_font_size: Some(i32::try_from(s.i64(keys::EBOOK_FONT_SIZE)).unwrap_or(18)),
+        ebook_line_height: Some(s.f64(keys::EBOOK_LINE_HEIGHT)),
+        ebook_margin: Some(i32::try_from(s.i64(keys::EBOOK_MARGIN)).unwrap_or(24)),
+        ebook_text_align: Some(s.string(keys::EBOOK_TEXT_ALIGN)),
+        ebook_theme: Some(s.string(keys::EBOOK_THEME)),
+        ebook_paginated: Some(s.bool(keys::EBOOK_PAGINATED)),
+        library_media_filter: Some(s.string(keys::LIBRARY_MEDIA_FILTER)),
     }
 }
 
@@ -428,7 +436,15 @@ pub fn settings_get(state: State<'_, AppState>) -> R<UiSettings> {
     Ok(ui_settings(&s))
 }
 
-const THEMES: &[&str] = &["YOKAI_DARK", "YOKAI_LIGHT", "MIDNIGHT", "INK_VERMILION"];
+const THEMES: &[&str] = &[
+    "ONE_UI_9",
+    "ONE_UI_9_LIGHT",
+    "OLED_BLACK",
+    "YOKAI_DARK",
+    "YOKAI_LIGHT",
+    "MIDNIGHT",
+    "INK_VERMILION",
+];
 const FITS: &[&str] = &["FIT_SCREEN", "FIT_WIDTH", "FIT_HEIGHT", "ORIGINAL"];
 const SORTS: &[&str] = &[
     "TITLE",
@@ -438,6 +454,10 @@ const SORTS: &[&str] = &[
     "LAST_READ",
     "LATEST_CHAPTER",
 ];
+const EBOOK_FONTS: &[&str] = &["sans", "serif", "literata", "mono"];
+const EBOOK_ALIGNS: &[&str] = &["start", "justify"];
+const EBOOK_THEMES: &[&str] = &["light", "sepia", "dark", "oled"];
+const MEDIA_FILTERS: &[&str] = &["ALL", "MANGA", "BOOKS"];
 
 fn one_of(v: &str, allowed: &[&str], what: &str) -> R<()> {
     if allowed.contains(&v) {
@@ -468,6 +488,34 @@ pub fn settings_set(state: State<'_, AppState>, patch: UiSettingsPatch) -> R<UiS
         one_of(v, SORTS, "sort")?;
         s.set(keys::LIBRARY_SORT, v.as_str());
     }
+    if let Some(v) = &patch.ebook_font_family {
+        one_of(v, EBOOK_FONTS, "ebook font family")?;
+        s.set(keys::EBOOK_FONT_FAMILY, v.as_str());
+    }
+    if let Some(v) = patch.ebook_font_size {
+        s.set(keys::EBOOK_FONT_SIZE, i64::from(v.clamp(12, 36)));
+    }
+    if let Some(v) = patch.ebook_line_height {
+        if !v.is_finite() {
+            return Err(CmdError::new("invalid", "Line height must be a number."));
+        }
+        s.set(keys::EBOOK_LINE_HEIGHT, v.clamp(1.1, 2.2));
+    }
+    if let Some(v) = patch.ebook_margin {
+        s.set(keys::EBOOK_MARGIN, i64::from(v.clamp(8, 48)));
+    }
+    if let Some(v) = &patch.ebook_text_align {
+        one_of(v, EBOOK_ALIGNS, "ebook text alignment")?;
+        s.set(keys::EBOOK_TEXT_ALIGN, v.as_str());
+    }
+    if let Some(v) = &patch.ebook_theme {
+        one_of(v, EBOOK_THEMES, "ebook theme")?;
+        s.set(keys::EBOOK_THEME, v.as_str());
+    }
+    if let Some(v) = &patch.library_media_filter {
+        one_of(v, MEDIA_FILTERS, "library media filter")?;
+        s.set(keys::LIBRARY_MEDIA_FILTER, v.as_str());
+    }
     let bools = [
         (patch.reader_cover_solo, keys::READER_COVER_SOLO),
         (patch.library_grid, keys::LIBRARY_GRID),
@@ -480,6 +528,7 @@ pub fn settings_set(state: State<'_, AppState>, patch: UiSettingsPatch) -> R<UiS
             keys::CLOUDFLARE_BYPASS_ENABLED,
         ),
         (patch.show_nsfw_sources, keys::SHOW_NSFW_SOURCES),
+        (patch.ebook_paginated, keys::EBOOK_PAGINATED),
     ];
     for (v, key) in bools {
         if let Some(v) = v {

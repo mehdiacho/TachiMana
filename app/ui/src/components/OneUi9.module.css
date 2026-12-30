@@ -1,0 +1,70 @@
+/* Shared One UI 9 container, inset divider, and squircle icon badge helpers.
+   All visual styles are strictly scoped to ONE_UI_9 and ONE_UI_9_LIGHT; in every other
+   theme these wrappers collapse via display: contents so existing layouts stay untouched. */
+
+.group {
+  display: contents;
+}
+
+:root[data-theme="ONE_UI_9"] .group,
+:root[data-theme="ONE_UI_9_LIGHT"] .group {
+  display: flex;
+  flex-direction: column;
+  background: var(--tm-color-surface);
+  border-radius: var(--tm-radius-xl);
+  border: var(--tm-hairline) solid var(--tm-border-rim);
+  overflow: hidden;
+  font-variant-numeric: var(--tm-num-tabular);
+}
+
+:root[data-theme="ONE_UI_9"] .group > * + *,
+:root[data-theme="ONE_UI_9_LIGHT"] .group > * + * {
+  position: relative;
+}
+
+:root[data-theme="ONE_UI_9"] .group > * + *::before,
+:root[data-theme="ONE_UI_9_LIGHT"] .group > * + *::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: var(--tm-hairline);
+  background: var(--tm-color-divider);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.iconBadge {
+  display: contents;
+}
+
+:root[data-theme="ONE_UI_9"] .iconBadge,
+:root[data-theme="ONE_UI_9_LIGHT"] .iconBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 13px;
+  background: var(--tm-color-accent-selected);
+  color: var(--tm-color-accent);
+  flex: none;
+}
+
+:root[data-theme="ONE_UI_9"] .iconBadge svg,
+:root[data-theme="ONE_UI_9_LIGHT"] .iconBadge svg {
+  color: currentColor;
+}
+
+.cardPad {
+  display: contents;
+}
+
+:root[data-theme="ONE_UI_9"] .cardPad,
+:root[data-theme="ONE_UI_9_LIGHT"] .cardPad {
+  display: flex;
+  flex-direction: column;
+  gap: var(--tm-space-md);
+  padding: var(--tm-space-xl);
+}

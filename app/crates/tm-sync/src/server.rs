@@ -597,6 +597,7 @@ async fn link_route(
         profile_id: linking.profile_id.clone(),
         profile_name: linking.profile_name.clone(),
         key: None,
+        platform: Some("desktop".to_owned()),
     };
     let port = req.port.filter(|p| *p != 0).unwrap_or(DEFAULT_PORT);
     if req.profile_id != linking.profile_id {
@@ -746,11 +747,73 @@ struct FileQuery {
     path: Option<String>,
 }
 
+enum ParsedRange {
+    Full,
+    Partial { start: u64, end: u64 },
+    Unsatisfiable,
+}
+
+fn parse_range_header(headers: &HeaderMap, total_len: u64) -> ParsedRange {
+    let Some(raw) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) else {
+        return ParsedRange::Full;
+    };
+    let Some(spec) = raw.trim().strip_prefix("bytes=") else {
+        return ParsedRange::Full;
+    };
+    // Multi-range requests fall back to full 200 OK per RFC 9110 §14.1.2.
+    if spec.contains(',') {
+        return ParsedRange::Full;
+    }
+    let Some((start_s, end_s)) = spec.trim().split_once('-') else {
+        return ParsedRange::Unsatisfiable;
+    };
+    if total_len == 0 {
+        return ParsedRange::Unsatisfiable;
+    }
+    if start_s.is_empty() {
+        let Ok(suffix) = end_s.parse::<u64>() else {
+            return ParsedRange::Unsatisfiable;
+        };
+        if suffix == 0 {
+            return ParsedRange::Unsatisfiable;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return ParsedRange::Partial {
+            start,
+            end: total_len - 1,
+        };
+    }
+    let Ok(start) = start_s.parse::<u64>() else {
+        return ParsedRange::Unsatisfiable;
+    };
+    if start >= total_len {
+        return ParsedRange::Unsatisfiable;
+    }
+    if end_s.is_empty() {
+        return ParsedRange::Partial {
+            start,
+            end: total_len - 1,
+        };
+    }
+    let Ok(end) = end_s.parse::<u64>() else {
+        return ParsedRange::Unsatisfiable;
+    };
+    if end < start {
+        return ParsedRange::Unsatisfiable;
+    }
+    ParsedRange::Partial {
+        start,
+        end: end.min(total_len - 1),
+    }
+}
+
 async fn file(
     State(s): State<Arc<ServerState>>,
     headers: HeaderMap,
     Query(q): Query<FileQuery>,
 ) -> Response {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
     if let Some(r) = check(&s, &headers) {
         return r;
     }
@@ -760,19 +823,66 @@ async fn file(
     let Some(target) = servable(&s.local_root, &path) else {
         return (StatusCode::NOT_FOUND, "not found").into_response();
     };
-    match tokio::fs::File::open(&target).await {
-        Ok(f) => {
-            let len = f.metadata().await.map(|m| m.len()).ok();
-            let body = Body::from_stream(tokio_util::io::ReaderStream::new(f));
-            let mut resp =
-                ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response();
-            if let Some(len) = len.and_then(|l| header::HeaderValue::from_str(&l.to_string()).ok())
-            {
-                resp.headers_mut().insert(header::CONTENT_LENGTH, len);
+    let mut f = match tokio::fs::File::open(&target).await {
+        Ok(f) => f,
+        Err(_) => return (StatusCode::NOT_FOUND, "not found").into_response(),
+    };
+    let Ok(meta) = f.metadata().await else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let total_len = meta.len();
+
+    match parse_range_header(&headers, total_len) {
+        ParsedRange::Unsatisfiable => {
+            let mut resp = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            resp.headers_mut().insert(
+                header::ACCEPT_RANGES,
+                header::HeaderValue::from_static("bytes"),
+            );
+            if let Ok(cr) = header::HeaderValue::from_str(&format!("bytes */{total_len}")) {
+                resp.headers_mut().insert(header::CONTENT_RANGE, cr);
             }
             resp
         }
-        Err(_) => (StatusCode::NOT_FOUND, "not found").into_response(),
+        ParsedRange::Partial { start, end } => {
+            if f.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+            let range_len = end.saturating_sub(start).saturating_add(1);
+            let body = Body::from_stream(tokio_util::io::ReaderStream::new(f.take(range_len)));
+            let mut resp = (
+                StatusCode::PARTIAL_CONTENT,
+                [(header::CONTENT_TYPE, "application/octet-stream")],
+                body,
+            )
+                .into_response();
+            resp.headers_mut().insert(
+                header::ACCEPT_RANGES,
+                header::HeaderValue::from_static("bytes"),
+            );
+            if let Ok(cr) =
+                header::HeaderValue::from_str(&format!("bytes {start}-{end}/{total_len}"))
+            {
+                resp.headers_mut().insert(header::CONTENT_RANGE, cr);
+            }
+            if let Ok(cl) = header::HeaderValue::from_str(&range_len.to_string()) {
+                resp.headers_mut().insert(header::CONTENT_LENGTH, cl);
+            }
+            resp
+        }
+        ParsedRange::Full => {
+            let body = Body::from_stream(tokio_util::io::ReaderStream::new(f));
+            let mut resp =
+                ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response();
+            resp.headers_mut().insert(
+                header::ACCEPT_RANGES,
+                header::HeaderValue::from_static("bytes"),
+            );
+            if let Ok(cl) = header::HeaderValue::from_str(&total_len.to_string()) {
+                resp.headers_mut().insert(header::CONTENT_LENGTH, cl);
+            }
+            resp
+        }
     }
 }
 
@@ -789,7 +899,8 @@ fn mtime(p: &Path) -> i64 {
     tm_local::mtime_ms(p)
 }
 
-/// Every servable file: `<manga dir>/<file>`, hidden entries skipped, sorted by path.
+/// Every servable file: `<manga dir>/<file>` and top-level single-file ebooks `<book>.<ext>`,
+/// hidden entries skipped, sorted by path.
 pub fn list_local_files(root: &Path) -> Vec<ManifestFile> {
     let mut out = Vec::new();
     let Ok(dirs) = std::fs::read_dir(root) else {
@@ -797,10 +908,24 @@ pub fn list_local_files(root: &Path) -> Vec<ManifestFile> {
     };
     for d in dirs.flatten() {
         let dname = d.file_name().to_string_lossy().into_owned();
-        if dname.starts_with('.') || !d.path().is_dir() {
+        if dname.starts_with('.') {
             continue;
         }
-        let Ok(files) = std::fs::read_dir(d.path()) else {
+        let dpath = d.path();
+        if dpath.is_file() {
+            if tm_archive::is_ebook(&dname) && resolve_manifest_path(root, &dname).is_some() {
+                out.push(ManifestFile {
+                    path: dname,
+                    size: d.metadata().map(|m| m.len()).unwrap_or(0),
+                    last_modified: mtime(&dpath),
+                });
+            }
+            continue;
+        }
+        if !dpath.is_dir() {
+            continue;
+        }
+        let Ok(files) = std::fs::read_dir(&dpath) else {
             continue;
         };
         for f in files.flatten() {

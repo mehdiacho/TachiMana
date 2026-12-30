@@ -5,6 +5,7 @@ mod changes;
 mod commands;
 mod downloads;
 mod dto;
+mod ebook;
 mod ecosystem;
 mod helper;
 mod links;
@@ -67,6 +68,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .manage(ebook::EbookState::new())
         .manage(profiles::ProfileState::new(open, list))
         .setup(move |app| {
             use tauri::Manager;
@@ -181,6 +183,18 @@ fn main() {
             nas::nas_cache_usage,
             nas::nas_cache_clear,
             nas::nas_list_manga,
+            nas::nas_upload_ebook,
+            ebook::ebook_open,
+            ebook::ebook_chapter,
+            ebook::ebook_search,
+            ebook::ebook_save_progress,
+            ebook::ebook_bookmarks_list,
+            ebook::ebook_bookmark_upsert,
+            ebook::ebook_bookmark_delete,
+            ebook::ebook_annotations_list,
+            ebook::ebook_annotation_upsert,
+            ebook::ebook_annotation_delete,
+            ebook::manga_set_media_type,
             sync::sync_status,
             sync::sync_add_peer,
             sync::sync_pull,

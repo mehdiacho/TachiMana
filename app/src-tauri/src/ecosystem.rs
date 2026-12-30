@@ -92,11 +92,7 @@ pub fn ecosystem_status(state: State<'_, AppState>) -> R<EcosystemStatusDto> {
         None => ("offline".to_owned(), false),
     };
     let linked_devices = state.sync.links.list().len();
-    let active_downloads = state
-        .downloads
-        .get()
-        .map(|dm| dm.jobs().len())
-        .unwrap_or(0);
+    let active_downloads = state.downloads.get().map(|dm| dm.jobs().len()).unwrap_or(0);
     let (predictor_hit_rate, predictor_total_opens) = state
         .predictor
         .lock()
@@ -122,7 +118,10 @@ pub fn ecosystem_status(state: State<'_, AppState>) -> R<EcosystemStatusDto> {
 #[tauri::command]
 pub async fn nas_evict_idle_now(state: State<'_, AppState>) -> R<EvictionReport> {
     let Some(backend) = crate::nas::backend(&state) else {
-        return Err(CmdError::new("nasDisabled", "NAS storage is not configured."));
+        return Err(CmdError::new(
+            "nasDisabled",
+            "NAS storage is not configured.",
+        ));
     };
     let ttl_days = state
         .settings
@@ -192,7 +191,10 @@ pub fn predict_record_open(
 
 /// Returns live Predictive Cache Insights (hit rate, platform divergence, top predicted series).
 #[tauri::command]
-pub fn predict_insights(state: State<'_, AppState>, limit: Option<usize>) -> R<PredictorInsightsDto> {
+pub fn predict_insights(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> R<PredictorInsightsDto> {
     let top_n = limit.unwrap_or(5).clamp(1, 20);
     let now = crate::state::now_secs();
     let pred = state
@@ -227,7 +229,10 @@ pub async fn relay_sync_now(
     profiles: State<'_, ProfileState>,
 ) -> R<RelaySyncSummaryDto> {
     let Some(backend) = crate::nas::backend(&state) else {
-        return Err(CmdError::new("nasDisabled", "NAS storage is not configured."));
+        return Err(CmdError::new(
+            "nasDisabled",
+            "NAS storage is not configured.",
+        ));
     };
     let Some(journal) = state.sync.changes.journal.clone() else {
         return Err(CmdError::internal("change journal unavailable"));
@@ -238,7 +243,9 @@ pub async fn relay_sync_now(
         .open_profile()
         .map(|(id, _)| id)
         .unwrap_or_else(|| "default".to_owned());
-    let now_ms = i64::try_from(crate::state::now_secs()).unwrap_or(0).saturating_mul(1000);
+    let now_ms = i64::try_from(crate::state::now_secs())
+        .unwrap_or(0)
+        .saturating_mul(1000);
 
     let mut summary = RelaySyncSummaryDto {
         peers_synced: 0,
@@ -286,7 +293,10 @@ pub async fn relay_sync_now(
 #[tauri::command]
 pub async fn router_drain_outbox(state: State<'_, AppState>) -> R<Vec<tm_router::PendingJob>> {
     let Some(backend) = crate::nas::backend(&state) else {
-        return Err(CmdError::new("nasDisabled", "NAS storage is not configured."));
+        return Err(CmdError::new(
+            "nasDisabled",
+            "NAS storage is not configured.",
+        ));
     };
     PendingOutbox::drain(&backend)
         .await
@@ -303,7 +313,10 @@ pub async fn wol_wake_device(mac: String) -> R<()> {
 
 /// Chronological feed of recently fetched/uploaded chapters across all favorite library manga.
 #[tauri::command]
-pub fn library_updates(state: State<'_, AppState>, limit: Option<usize>) -> R<Vec<LibraryUpdateItemDto>> {
+pub fn library_updates(
+    state: State<'_, AppState>,
+    limit: Option<usize>,
+) -> R<Vec<LibraryUpdateItemDto>> {
     let max_items = limit.unwrap_or(100).clamp(1, 500);
     let mangas = state.db.online_favorites()?;
     let mut items = Vec::new();
@@ -326,8 +339,16 @@ pub fn library_updates(state: State<'_, AppState>, limit: Option<usize>) -> R<Ve
         }
     }
     items.sort_by(|a, b| {
-        let ts_a = if a.date_fetch > 0 { a.date_fetch } else { a.date_upload };
-        let ts_b = if b.date_fetch > 0 { b.date_fetch } else { b.date_upload };
+        let ts_a = if a.date_fetch > 0 {
+            a.date_fetch
+        } else {
+            a.date_upload
+        };
+        let ts_b = if b.date_fetch > 0 {
+            b.date_fetch
+        } else {
+            b.date_upload
+        };
         ts_b.cmp(&ts_a)
             .then_with(|| b.date_upload.cmp(&a.date_upload))
             .then_with(|| b.chapter_id.cmp(&a.chapter_id))

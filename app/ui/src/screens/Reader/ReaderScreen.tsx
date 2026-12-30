@@ -9,6 +9,7 @@ import { useLibraryInvalidate, useMangaDetail, useSetSettings, useSettings } fro
 import { ErrorState, IconButton, Loading } from "../../components/ui";
 import type { CmdError } from "../../gen/CmdError";
 import { ascending } from "../../lib/chapters";
+import { inferEbookFormat } from "../../lib/ebook";
 import {
   clampZoom,
   FITS,
@@ -25,6 +26,8 @@ import { toast } from "../../store/activity";
 import { useUi } from "../../store/ui";
 import { PagedView } from "./PagedView";
 import { StripView } from "./StripView";
+import { EbookReader } from "./EbookReader";
+import { PdfReader } from "./PdfReader";
 import { useChapterWindow } from "./useChapters";
 import s from "./Reader.module.css";
 
@@ -68,6 +71,9 @@ export interface Position {
 export function ReaderScreen({ mangaId, chapterId }: { mangaId: number; chapterId: number }) {
   const detail = useMangaDetail(mangaId);
   const close = useUi((u) => u.closeReader);
+  const initialLocator = useUi((u) =>
+    u.reader?.mangaId === mangaId && u.reader.chapterId === chapterId ? u.reader.initialLocator ?? null : null,
+  );
   if (detail.isLoading) return <div className={s.reader}><Loading label="Opening the chapter…" /></div>;
   if (detail.isError || !detail.data)
     return (
@@ -75,6 +81,14 @@ export function ReaderScreen({ mangaId, chapterId }: { mangaId: number; chapterI
         <ErrorState message={(detail.error as unknown as CmdError | null)?.message ?? "This manga could not be opened."} onRetry={close} />
       </div>
     );
+  if (detail.data.manga.mediaType === 1) {
+    const ch = detail.data.chapters.find((c) => c.id === chapterId);
+    const fmt = inferEbookFormat(detail.data.manga.ebookFormat, ch?.url);
+    if (fmt === "pdf") {
+      return <PdfReader key={`${mangaId}:${chapterId}`} detail={detail.data} chapterId={chapterId} initialLocator={initialLocator} />;
+    }
+    return <EbookReader key={`${mangaId}:${chapterId}`} detail={detail.data} chapterId={chapterId} initialLocator={initialLocator} />;
+  }
   return <Reader key={`${mangaId}:${chapterId}`} detail={detail.data} chapterId={chapterId} />;
 }
 

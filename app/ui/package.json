@@ -19,6 +19,7 @@
     "@tauri-apps/api": "^2.12.4",
     "lucide-react": "^1.66.0",
     "motion": "^14.9.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "zustand": "^5.0.16"

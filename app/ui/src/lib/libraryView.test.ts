@@ -1,7 +1,21 @@
 // Cases from desktop/src/main/kotlin/tachimana/library/CategorySelfTest.kt.
 import { describe, expect, it } from "vitest";
 import type { LibraryEntryDto } from "../gen/LibraryEntryDto";
-import { applyLibraryView, categoryCounts, genreCounts, DEFAULT_VIEW, librarySections, nextSort, noMatchesLine, UNCATEGORIZED } from "./libraryView";
+import {
+  applyLibraryView,
+  categoryCounts,
+  DEFAULT_VIEW,
+  ebookFormatBadge,
+  filterByMedia,
+  genreCounts,
+  isBookEntry,
+  isMediaFilter,
+  librarySections,
+  mediaCounts,
+  nextSort,
+  noMatchesLine,
+  UNCATEGORIZED,
+} from "./libraryView";
 
 const READING = 1;
 const ON_HOLD = 2;
@@ -11,13 +25,23 @@ function entry(
   title: string,
   unread: number,
   categoryIds: number[],
-  extra: { author?: string; dateAdded?: number; downloaded?: boolean; genres?: string[]; lastRead?: number; latestUpload?: number } = {},
+  extra: {
+    author?: string;
+    dateAdded?: number;
+    downloaded?: boolean;
+    genres?: string[];
+    lastRead?: number;
+    latestUpload?: number;
+    mediaType?: number;
+    ebookFormat?: string | null;
+    url?: string;
+  } = {},
 ): LibraryEntryDto {
   return {
     manga: {
       id,
       source: "0",
-      url: title,
+      url: extra.url ?? title,
       title,
       favorite: true,
       author: extra.author ?? null,
@@ -30,6 +54,8 @@ function entry(
       lastUpdate: 0,
       isLocal: true,
       coverVersion: 0,
+      mediaType: extra.mediaType,
+      ebookFormat: extra.ebookFormat,
     },
     unread,
     categoryIds,
@@ -145,5 +171,92 @@ describe("genres and the newer sorts", () => {
   it("sorts by last read and by latest chapter", () => {
     expect(t({ sort: "LAST_READ", descending: true })).toEqual(["Beta", "Alpha", "Gamma"]);
     expect(t({ sort: "LATEST_CHAPTER", descending: true })).toEqual(["Alpha", "Gamma", "Beta"]);
+  });
+});
+
+describe("unified library media filter (All / Manga / Books)", () => {
+  const mixed = [
+    entry(1, "Solo Leveling", 4, [READING], { mediaType: 0 }),
+    entry(2, "Dune", 1, [READING, ON_HOLD], { author: "Frank Herbert", mediaType: 1, ebookFormat: "epub" }),
+    entry(3, "Classic Paper", 0, [], { author: "Author X", mediaType: 1, url: "classic-paper.pdf" }),
+    entry(4, "Omniscient Reader", 2, [], {}),
+    entry(5, "Zipped Novel", 1, [ON_HOLD], { mediaType: 1, url: "novel.fb2.zip" }),
+  ];
+
+  it("validates media filter values", () => {
+    expect(isMediaFilter("ALL")).toBe(true);
+    expect(isMediaFilter("MANGA")).toBe(true);
+    expect(isMediaFilter("BOOKS")).toBe(true);
+    expect(isMediaFilter("NOVELS")).toBe(false);
+    expect(isMediaFilter("")).toBe(false);
+  });
+
+  it("computes mediaCounts and identifies book entries and formats", () => {
+    expect(mediaCounts(mixed)).toEqual({ all: 5, manga: 2, books: 3 });
+    expect(mixed.map((e) => isBookEntry(e))).toEqual([false, true, true, false, true]);
+    expect(ebookFormatBadge(mixed[0]!.manga)).toBeNull();
+    expect(ebookFormatBadge(mixed[1]!.manga)).toBe("EPUB");
+    expect(ebookFormatBadge(mixed[2]!.manga)).toBe("PDF");
+    expect(ebookFormatBadge(mixed[4]!.manga)).toBe("FB2");
+  });
+
+  it("filters entries by media tab before category, search, and sort", () => {
+    expect(filterByMedia(mixed, "ALL").map((e) => e.manga.title)).toEqual([
+      "Solo Leveling",
+      "Dune",
+      "Classic Paper",
+      "Omniscient Reader",
+      "Zipped Novel",
+    ]);
+    expect(applyLibraryView(mixed, { ...DEFAULT_VIEW, mediaFilter: "MANGA" }).map((e) => e.manga.title)).toEqual([
+      "Omniscient Reader",
+      "Solo Leveling",
+    ]);
+    expect(applyLibraryView(mixed, { ...DEFAULT_VIEW, mediaFilter: "BOOKS" }).map((e) => e.manga.title)).toEqual([
+      "Classic Paper",
+      "Dune",
+      "Zipped Novel",
+    ]);
+    // Search stays scoped to active mediaFilter even when ignoring categoryId
+    expect(applyLibraryView(mixed, { ...DEFAULT_VIEW, mediaFilter: "BOOKS", categoryId: READING, query: "solo" })).toEqual([]);
+    expect(applyLibraryView(mixed, { ...DEFAULT_VIEW, mediaFilter: "BOOKS", categoryId: READING, query: "herbert" }).map((e) => e.manga.title)).toEqual([
+      "Dune",
+    ]);
+  });
+
+  it("computes per-tab categoryCounts and librarySections", () => {
+    const allCounts = categoryCounts(mixed, "ALL");
+    expect(allCounts.get(null)).toBe(5);
+    expect(allCounts.get(READING)).toBe(2);
+    expect(allCounts.get(ON_HOLD)).toBe(2);
+    expect(allCounts.get(UNCATEGORIZED)).toBe(2);
+
+    const mangaCounts = categoryCounts(mixed, "MANGA");
+    expect(mangaCounts.get(null)).toBe(2);
+    expect(mangaCounts.get(READING)).toBe(1);
+    expect(mangaCounts.get(ON_HOLD)).toBeUndefined();
+    expect(mangaCounts.get(UNCATEGORIZED)).toBe(1);
+
+    const bookCounts = categoryCounts(mixed, "BOOKS");
+    expect(bookCounts.get(null)).toBe(3);
+    expect(bookCounts.get(READING)).toBe(1);
+    expect(bookCounts.get(ON_HOLD)).toBe(2);
+    expect(bookCounts.get(UNCATEGORIZED)).toBe(1);
+
+    const cats = [
+      { id: READING, name: "Reading" },
+      { id: ON_HOLD, name: "On hold" },
+    ];
+    expect(
+      librarySections(mixed, cats, { ...DEFAULT_VIEW, mediaFilter: "BOOKS" }).map(
+        (x) => `${x.name}:${x.entries.map((e) => e.manga.title).join(",")}`,
+      ),
+    ).toEqual(["Reading:Dune", "On hold:Dune,Zipped Novel", "Uncategorised:Classic Paper"]);
+  });
+
+  it("produces helpful empty lines for media tabs", () => {
+    expect(noMatchesLine({ ...DEFAULT_VIEW, mediaFilter: "BOOKS" })).toBe("No books in your library yet.");
+    expect(noMatchesLine({ ...DEFAULT_VIEW, mediaFilter: "MANGA" })).toBe("No manga in your library yet.");
+    expect(noMatchesLine({ ...DEFAULT_VIEW, mediaFilter: "BOOKS", categoryId: UNCATEGORIZED })).toBe("Every book is in a category.");
   });
 });

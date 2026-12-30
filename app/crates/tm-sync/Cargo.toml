@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 tm-db = { path = "../tm-db" }
+tm-archive = { path = "../tm-archive" }
 tm-local = { path = "../tm-local" }
 tm-backup = { path = "../tm-backup" }
 tm-remote = { path = "../tm-remote" }
@@ -35,7 +36,6 @@ tracing.workspace = true
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 zip = { version = "9", default-features = false, features = ["deflate"] }
-tm-archive = { path = "../tm-archive" }
 tm-remote = { path = "../tm-remote", features = ["fake-server"] }
 base64 = "0.22"
 hex = "0.4"

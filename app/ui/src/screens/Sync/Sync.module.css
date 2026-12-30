@@ -239,3 +239,40 @@
   flex-direction: column;
   gap: var(--tm-space-sm);
 }
+
+/* ---- One UI 9 scoped overrides (all other themes remain unchanged) ---- */
+:root[data-theme="ONE_UI_9"] .card,
+:root[data-theme="ONE_UI_9_LIGHT"] .card {
+  border-radius: var(--tm-radius-xl);
+  border: var(--tm-hairline) solid var(--tm-border-rim);
+  padding: var(--tm-space-xl);
+  font-variant-numeric: var(--tm-num-tabular);
+}
+:root[data-theme="ONE_UI_9"] .searching,
+:root[data-theme="ONE_UI_9_LIGHT"] .searching {
+  background: var(--tm-color-surface);
+  border: var(--tm-hairline) solid var(--tm-border-rim);
+  border-radius: var(--tm-radius-xl);
+  padding: var(--tm-space-lg) var(--tm-space-xl);
+}
+:root[data-theme="ONE_UI_9"] .advancedToggle,
+:root[data-theme="ONE_UI_9_LIGHT"] .advancedToggle {
+  border-radius: var(--tm-radius-xl);
+  border-color: var(--tm-border-rim);
+  padding: var(--tm-space-lg) var(--tm-space-xl);
+}
+:root[data-theme="ONE_UI_9"] .dropRow,
+:root[data-theme="ONE_UI_9_LIGHT"] .dropRow {
+  border-radius: 0;
+}
+:root[data-theme="ONE_UI_9"] .qrFrame,
+:root[data-theme="ONE_UI_9_LIGHT"] .qrFrame {
+  border-radius: 18px;
+  border: var(--tm-hairline) solid var(--tm-border-rim);
+}
+:root[data-theme="ONE_UI_9"] .option,
+:root[data-theme="ONE_UI_9_LIGHT"] .option {
+  border-radius: var(--tm-radius-lg);
+  border-color: var(--tm-border-rim);
+  padding: var(--tm-space-lg);
+}

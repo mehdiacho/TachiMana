@@ -8,6 +8,7 @@ import type { CmdError } from "../../gen/CmdError";
 import { relativeDate } from "../../lib/chapters";
 import { useUi } from "../../store/ui";
 import st from "../Settings/Settings.module.css";
+import s from "./Updates.module.css";
 
 function dateBucket(ms: number): string {
   if (!ms) return "Earlier";
@@ -47,7 +48,7 @@ export function UpdatesScreen() {
   return (
     <div className={st.screen}>
       <div className={st.col}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+        <div className={s.header}>
           <h1 className={st.title}>Updates</h1>
           <OutlinedButton onClick={() => void q.refetch()} busy={q.isFetching}>
             <RefreshCw size={15} /> {q.isFetching ? "Refreshing…" : "Refresh"}
@@ -64,32 +65,26 @@ export function UpdatesScreen() {
           Array.from(grouped.entries()).map(([bucket, group]) => (
             <div key={bucket}>
               <div className={st.section}>{bucket}</div>
-              <div role="list" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+              <div role="list" className={s.list}>
                 {group.map((item) => (
                   <div
                     key={item.chapterId}
-                    className={st.row}
+                    className={`${st.row} ${s.item}`}
                     role="listitem"
-                    style={{
-                      opacity: item.read ? 0.58 : 1,
-                      borderRadius: "var(--tm-radius-md)",
-                      background: "var(--tm-color-surface)",
-                      padding: "10px 14px",
-                    }}
+                    style={{ opacity: item.read ? 0.58 : 1 }}
                   >
                     <div
-                      style={{ width: 38, height: 54, flex: "none", borderRadius: 4, overflow: "hidden", cursor: "pointer" }}
+                      className={s.coverWrap}
                       onClick={() => {
                         select(item.mangaId);
                         setScreen("library");
                       }}
                     >
-                      <Cover mangaId={item.mangaId} title={item.mangaTitle} width={38} height={54} />
+                      <Cover mangaId={item.mangaId} title={item.mangaTitle} width={40} height={56} />
                     </div>
                     <div className={st.rowText}>
                       <span
-                        className={st.rowTitle}
-                        style={{ cursor: "pointer" }}
+                        className={`${st.rowTitle} ${s.titleLink}`}
                         onClick={() => {
                           select(item.mangaId);
                           setScreen("library");
@@ -104,7 +99,7 @@ export function UpdatesScreen() {
                       </span>
                     </div>
                     {item.read ? (
-                      <CheckCircle2 size={16} style={{ opacity: 0.5, marginRight: 6 }} aria-label="Read" />
+                      <CheckCircle2 size={16} className={s.readIcon} aria-label="Read" />
                     ) : null}
                     <PrimaryButton
                       onClick={() => {

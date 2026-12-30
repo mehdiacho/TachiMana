@@ -62,8 +62,10 @@ struct Saved {
 #[derive(Debug)]
 pub struct UploadQueue {
     file: PathBuf,
-    /// Only folders under here are ever packed or deleted, whatever the saved queue says.
+    /// Only folders/files under `root` (downloads) or `local_root` (local library ebooks) are
+    /// ever packed, uploaded, or deleted, whatever the saved queue says.
     root: PathBuf,
+    local_root: Option<PathBuf>,
     state: Mutex<Saved>,
 }
 
@@ -71,7 +73,25 @@ impl UploadQueue {
     /// Loads the queue saved at `file`. Jobs cut off mid-upload are queued again. `root` is the
     /// downloads folder.
     pub fn open(file: impl Into<PathBuf>, root: impl Into<PathBuf>) -> Self {
-        let file = file.into();
+        Self::open_impl(file.into(), root.into(), None)
+    }
+
+    /// Loads the queue saved at `file`, permitting uploads from both `downloads_root` and
+    /// `local_root` (for local ebooks).
+    pub fn open_with_local(
+        file: impl Into<PathBuf>,
+        downloads_root: impl Into<PathBuf>,
+        local_root: impl Into<PathBuf>,
+    ) -> Self {
+        Self::open_impl(file.into(), downloads_root.into(), Some(local_root.into()))
+    }
+
+    pub fn with_local_root(mut self, local_root: impl Into<PathBuf>) -> Self {
+        self.local_root = Some(local_root.into());
+        self
+    }
+
+    fn open_impl(file: PathBuf, root: PathBuf, local_root: Option<PathBuf>) -> Self {
         let mut saved: Saved = std::fs::read(&file)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
@@ -86,7 +106,8 @@ impl UploadQueue {
         }
         Self {
             file,
-            root: root.into(),
+            root,
+            local_root,
             state: Mutex::new(saved),
         }
     }
@@ -229,7 +250,12 @@ impl UploadQueue {
             Ok(()) => {
                 index.on_uploaded(&job.segments);
                 if job.role == Role::Archive {
-                    if let Err(e) = std::fs::remove_dir_all(&job.local_dir) {
+                    let rm_res = if job.local_dir.is_dir() {
+                        std::fs::remove_dir_all(&job.local_dir)
+                    } else {
+                        std::fs::remove_file(&job.local_dir)
+                    };
+                    if let Err(e) = rm_res {
                         tracing::warn!(
                             "couldn't remove {} after upload: {e}",
                             job.local_dir.display()
@@ -243,20 +269,22 @@ impl UploadQueue {
         self.with(|s| s.jobs.iter().find(|j| j.id == job.id).cloned())
     }
 
-    /// The chapter folder, only if it really lies under the downloads root.
-    fn checked_dir(&self, dir: &Path) -> Result<PathBuf> {
-        let io = |e| Error::Io(dir.display().to_string(), e);
-        let real = std::fs::canonicalize(dir).map_err(io)?;
-        let root = std::fs::canonicalize(&self.root)
-            .map_err(|e| Error::Io(self.root.display().to_string(), e))?;
-        if real.starts_with(&root) && real != root {
-            Ok(real)
-        } else {
-            Err(Error::Config(format!(
-                "{} is not inside the downloads folder",
-                dir.display()
-            )))
+    /// The chapter folder or ebook file, only if it really lies under `self.root` (downloads)
+    /// or `self.local_root` (local ebooks).
+    fn checked_path(&self, path: &Path) -> Result<PathBuf> {
+        let io = |e| Error::Io(path.display().to_string(), e);
+        let real = std::fs::canonicalize(path).map_err(io)?;
+        for allowed in std::iter::once(&self.root).chain(self.local_root.iter()) {
+            if let Ok(root) = std::fs::canonicalize(allowed) {
+                if real.starts_with(&root) && real != root {
+                    return Ok(real);
+                }
+            }
         }
+        Err(Error::Config(format!(
+            "{} is not inside the downloads folder",
+            path.display()
+        )))
     }
 
     async fn upload(&self, job: &UploadJob, backend: &Backend) -> Result<()> {
@@ -265,19 +293,41 @@ impl UploadQueue {
                 "An upload needs <source>/<manga>/<file>".into(),
             ));
         }
-        let dir = self.checked_dir(&job.local_dir)?;
-        let names = tm_archive::page_names(&dir)?;
+        let target_path = self.checked_path(&job.local_dir)?;
+        if target_path.is_file() {
+            let local = std::fs::metadata(&target_path)
+                .map_err(|e| Error::Io(target_path.display().to_string(), e))?
+                .len();
+            if local == 0 || local > MAX_BYTES {
+                return Err(Error::Config(
+                    "The ebook is empty or too large to upload".into(),
+                ));
+            }
+            backend.put_file(&job.segments, &target_path).await?;
+            return match backend.size_of(&job.segments).await? {
+                Some(Some(remote)) if remote == local => Ok(()),
+                Some(Some(remote)) => Err(Error::Server(format!(
+                    "The server holds {remote} bytes, expected {local}; the local copy was kept"
+                ))),
+                Some(None) => Err(Error::Server(
+                    "The server did not report the uploaded size; the local copy was kept".into(),
+                )),
+                None => Err(Error::Server("The upload is missing on the server".into())),
+            };
+        }
+
+        let names = tm_archive::page_names(&target_path)?;
         if names.is_empty() || names.len() > MAX_PAGES {
             return Err(Error::Config(format!(
                 "{} has {} pages",
-                dir.display(),
+                target_path.display(),
                 names.len()
             )));
         }
         let mut pages = Vec::with_capacity(names.len());
         let mut total = 0u64;
         for n in names {
-            let bytes = tm_archive::read_page(&dir, &n)?;
+            let bytes = tm_archive::read_page(&target_path, &n)?;
             total = total.saturating_add(bytes.len() as u64);
             if total > MAX_BYTES {
                 return Err(Error::Config("The chapter is too large to upload".into()));

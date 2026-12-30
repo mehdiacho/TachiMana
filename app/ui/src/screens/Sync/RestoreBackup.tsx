@@ -10,6 +10,7 @@ import type { CmdError } from "../../gen/CmdError";
 import type { RestoreDto } from "../../gen/RestoreDto";
 import type { RestoreProgressDto } from "../../gen/RestoreProgressDto";
 import { fileName, progressLine, restoreSummary } from "../../lib/sync";
+import o from "../../components/OneUi9.module.css";
 import l from "../Library/Library.module.css";
 import st from "../Settings/Settings.module.css";
 import s from "./Sync.module.css";
@@ -90,7 +91,9 @@ export function RestoreBackup({ disabled }: { disabled: boolean }) {
   return (
     <>
       <div className={`${st.row} ${s.dropRow} ${over ? s.dropOver : ""}`} data-drop={DROP}>
-        <ArchiveRestore size={20} className={st.rowIcon} />
+        <span className={o.iconBadge}>
+          <ArchiveRestore size={20} className={st.rowIcon} />
+        </span>
         <div className={st.rowText}>
           <span className={st.rowTitle}>Restore from backup</span>
           <span className={st.rowDesc}>

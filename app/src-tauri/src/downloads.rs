@@ -153,18 +153,31 @@ pub fn init(app: &AppHandle) {
                 let dest = crate::phone_queue::dest_of(&emitter, c);
                 // Going to the phone: it isn't the NAS's copy to make.
                 if dest != Some(crate::phone_queue::Dest::Phone) {
-                    let dir = tm_download::layout::chapter_dir(
-                        &root,
-                        c.source_id,
-                        &c.manga_url,
-                        &c.chapter_url,
-                    );
+                    let st = emitter.state::<AppState>();
+                    let path = if c.source_id == tm_db::LOCAL_SOURCE {
+                        tm_local::chapter_path(&st.paths.local_library_dir(), &c.chapter_url)
+                            .unwrap_or_else(|| {
+                                tm_download::layout::chapter_dir(
+                                    &root,
+                                    c.source_id,
+                                    &c.manga_url,
+                                    &c.chapter_url,
+                                )
+                            })
+                    } else {
+                        tm_download::layout::chapter_dir(
+                            &root,
+                            c.source_id,
+                            &c.manga_url,
+                            &c.chapter_url,
+                        )
+                    };
                     crate::nas::upload_finished(
                         &emitter,
                         c.source_id,
                         &c.manga_url,
                         &c.chapter_url,
-                        dir,
+                        path,
                         dest == Some(crate::phone_queue::Dest::Nas),
                     );
                 }
@@ -192,6 +205,29 @@ pub(crate) fn request(manga: &Manga, ch: &Chapter) -> ChapterRequest {
         chapter_url: ch.url.clone(),
         chapter_name: ch.name.clone(),
     }
+}
+
+/// Trigger NAS upload/archival for a local ebook (`manga.is_local() && manga.is_ebook()`),
+/// relying on `tm_remote::UploadQueue::with_local_root`.
+pub fn trigger_local_ebook_archival(
+    app: &AppHandle,
+    state: &AppState,
+    manga: &Manga,
+    ch: &Chapter,
+    archive: bool,
+) -> bool {
+    if !manga.is_local() || !manga.is_ebook() || !crate::nas::is_enabled(state) {
+        return false;
+    }
+    let Some(path) = tm_local::chapter_path(&state.paths.local_library_dir(), &ch.url) else {
+        return false;
+    };
+    if !path.is_file() {
+        return false;
+    }
+    let before = state.nas.uploads.jobs().len();
+    crate::nas::upload_finished(app, manga.source, &manga.url, &ch.url, path, archive);
+    state.nas.uploads.jobs().len() > before
 }
 
 /// The folder of a downloaded chapter, when it is complete on disk.

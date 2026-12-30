@@ -311,3 +311,94 @@
     display: none;
   }
 }
+
+/* ---- One UI 9 scoped overrides (all other themes remain unchanged) ---- */
+:root[data-theme="ONE_UI_9"] .screen,
+:root[data-theme="ONE_UI_9_LIGHT"] .screen {
+  font-variant-numeric: var(--tm-num-tabular);
+}
+:root[data-theme="ONE_UI_9"] .title,
+:root[data-theme="ONE_UI_9_LIGHT"] .title {
+  font: var(--tm-type-display-header);
+  letter-spacing: -0.025em;
+  margin-bottom: var(--tm-space-xl);
+}
+:root[data-theme="ONE_UI_9"] .section,
+:root[data-theme="ONE_UI_9_LIGHT"] .section {
+  font: var(--tm-type-label);
+  font-weight: 600;
+  color: var(--tm-color-on-background-med);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  padding-left: var(--tm-space-md);
+}
+:root[data-theme="ONE_UI_9"] .col,
+:root[data-theme="ONE_UI_9_LIGHT"] .col {
+  gap: var(--tm-space-lg);
+}
+:root[data-theme="ONE_UI_9"] .row,
+:root[data-theme="ONE_UI_9_LIGHT"] .row {
+  border-radius: 0;
+  padding: 14px 16px;
+  gap: var(--tm-space-lg);
+}
+:root[data-theme="ONE_UI_9"] .rowDesc,
+:root[data-theme="ONE_UI_9_LIGHT"] .rowDesc,
+:root[data-theme="ONE_UI_9"] .kbd,
+:root[data-theme="ONE_UI_9_LIGHT"] .kbd {
+  font-variant-numeric: var(--tm-num-tabular);
+}
+:root[data-theme="ONE_UI_9"] .pages,
+:root[data-theme="ONE_UI_9_LIGHT"] .pages {
+  background: var(--tm-color-surface);
+  border-radius: var(--tm-radius-xl);
+  border: var(--tm-hairline) solid var(--tm-border-rim);
+  gap: 0;
+  overflow: hidden;
+}
+:root[data-theme="ONE_UI_9"] .page,
+:root[data-theme="ONE_UI_9_LIGHT"] .page {
+  border-radius: 0;
+  padding: 14px 16px;
+}
+:root[data-theme="ONE_UI_9"] .pages > .page + .page,
+:root[data-theme="ONE_UI_9_LIGHT"] .pages > .page + .page {
+  position: relative;
+}
+:root[data-theme="ONE_UI_9"] .pages > .page + .page::before,
+:root[data-theme="ONE_UI_9_LIGHT"] .pages > .page + .page::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 16px;
+  height: var(--tm-hairline);
+  background: var(--tm-color-divider);
+  pointer-events: none;
+}
+@media (min-width: 1100px) {
+  :root[data-theme="ONE_UI_9"] .page[data-active="true"],
+  :root[data-theme="ONE_UI_9_LIGHT"] .page[data-active="true"] {
+    background: var(--tm-color-accent-selected);
+  }
+  :root[data-theme="ONE_UI_9"] .page[data-active="true"] .pageName,
+  :root[data-theme="ONE_UI_9_LIGHT"] .page[data-active="true"] .pageName {
+    color: var(--tm-color-accent);
+    font-weight: 600;
+  }
+}
+:root[data-theme="ONE_UI_9"] .item[data-found="true"],
+:root[data-theme="ONE_UI_9_LIGHT"] .item[data-found="true"] {
+  outline-offset: -2px;
+}
+:root[data-theme="ONE_UI_9"] .select,
+:root[data-theme="ONE_UI_9_LIGHT"] .select {
+  border-radius: var(--tm-radius-pill);
+  border-color: var(--tm-border-rim);
+  padding: 0 var(--tm-space-lg);
+  font-variant-numeric: var(--tm-num-tabular);
+}
+:root[data-theme="ONE_UI_9"] .nas,
+:root[data-theme="ONE_UI_9_LIGHT"] .nas {
+  padding: var(--tm-space-md) var(--tm-space-xl) var(--tm-space-xl);
+}

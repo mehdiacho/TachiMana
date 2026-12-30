@@ -3,6 +3,14 @@ import type { LibraryEntryDto } from "../gen/LibraryEntryDto";
 
 export type LibrarySort = "TITLE" | "UNREAD" | "DATE_ADDED" | "LAST_UPDATED" | "LAST_READ" | "LATEST_CHAPTER";
 
+export type LibraryMediaFilter = "ALL" | "MANGA" | "BOOKS";
+
+export const MEDIA_FILTERS: { id: LibraryMediaFilter; label: string }[] = [
+  { id: "ALL", label: "All" },
+  { id: "MANGA", label: "Manga" },
+  { id: "BOOKS", label: "Books" },
+];
+
 export const SORTS: { id: LibrarySort; label: string; defaultDescending: boolean }[] = [
   { id: "TITLE", label: "Title", defaultDescending: false },
   { id: "UNREAD", label: "Unread", defaultDescending: true },
@@ -16,6 +24,7 @@ export const SORTS: { id: LibrarySort; label: string; defaultDescending: boolean
 export const UNCATEGORIZED = -1;
 
 export interface LibraryView {
+  mediaFilter: LibraryMediaFilter;
   /** null = All. */
   categoryId: number | null;
   sort: LibrarySort;
@@ -28,6 +37,7 @@ export interface LibraryView {
 }
 
 export const DEFAULT_VIEW: LibraryView = {
+  mediaFilter: "ALL",
   categoryId: null,
   sort: "TITLE",
   descending: false,
@@ -39,6 +49,50 @@ export const DEFAULT_VIEW: LibraryView = {
 
 export function isSort(s: string): s is LibrarySort {
   return SORTS.some((x) => x.id === s);
+}
+
+export function isMediaFilter(s: string): s is LibraryMediaFilter {
+  return s === "ALL" || s === "MANGA" || s === "BOOKS";
+}
+
+export function isBookEntry(e: Pick<LibraryEntryDto, "manga">): boolean {
+  return e.manga.mediaType === 1;
+}
+
+const EBOOK_FORMATS = new Set(["EPUB", "PDF", "FB2", "MOBI", "AZW3", "TXT"]);
+
+export function ebookFormatBadge(
+  manga: Pick<LibraryEntryDto["manga"], "mediaType" | "ebookFormat" | "url">,
+  latestChapter?: string | null,
+): string | null {
+  if (manga.mediaType !== 1) return null;
+  for (const raw of [manga.ebookFormat, latestChapter, manga.url]) {
+    if (!raw) continue;
+    const lower = raw.trim().toLowerCase();
+    if (lower === "fb2.zip" || lower.endsWith(".fb2.zip")) return "FB2";
+    const ext = (lower.includes(".") ? (lower.split(".").pop() ?? lower) : lower).toUpperCase();
+    if (EBOOK_FORMATS.has(ext)) return ext;
+  }
+  return "BOOK";
+}
+
+export function matchesMedia(e: Pick<LibraryEntryDto, "manga">, mediaFilter: LibraryMediaFilter): boolean {
+  if (mediaFilter === "BOOKS") return isBookEntry(e);
+  if (mediaFilter === "MANGA") return !isBookEntry(e);
+  return true;
+}
+
+export function filterByMedia(entries: LibraryEntryDto[], mediaFilter: LibraryMediaFilter): LibraryEntryDto[] {
+  if (mediaFilter === "ALL") return entries;
+  return entries.filter((e) => matchesMedia(e, mediaFilter));
+}
+
+export function mediaCounts(entries: LibraryEntryDto[]): { all: number; manga: number; books: number } {
+  let books = 0;
+  for (const e of entries) {
+    if (isBookEntry(e)) books += 1;
+  }
+  return { all: entries.length, manga: entries.length - books, books };
 }
 
 /** A genre as compared: trimmed and lower-cased, so "Action" and "action " are one genre. */
@@ -107,8 +161,8 @@ function cmpTitle(a: string, b: string): number {
 }
 
 /**
- * Category, search, filters, then sort. `descending` reverses the whole order, ties included.
- * A search looks through the whole library whatever category is picked (unlike the Kotlin app),
+ * MediaTab, Category, search, filters, then sort. `descending` reverses the whole order, ties included.
+ * A search looks through the whole active media tab whatever category is picked (unlike the Kotlin app),
  * so finding a manga never means trying each category in turn; `withinCategory` keeps the
  * category, for the grouped view where each section is searched on its own.
  */
@@ -117,6 +171,7 @@ export function applyLibraryView(entries: LibraryEntryDto[], view: LibraryView, 
   const category = q === "" || withinCategory ? view.categoryId : null;
   const out = entries.filter(
     (e) =>
+      matchesMedia(e, view.mediaFilter) &&
       inCategory(e, category) &&
       (q === "" ||
         e.manga.title.toLowerCase().includes(q) ||
@@ -150,11 +205,12 @@ export function librarySections(entries: LibraryEntryDto[], categories: { id: nu
     .filter((x) => x.entries.length > 0);
 }
 
-/** Live chip counts: All, each category, Uncategorised (only when any manga is uncategorised). */
-export function categoryCounts(entries: LibraryEntryDto[]): Map<number | null, number> {
+/** Live chip counts for the active media tab: All, each category, Uncategorised. */
+export function categoryCounts(entries: LibraryEntryDto[], mediaFilter: LibraryMediaFilter = "ALL"): Map<number | null, number> {
+  const filtered = filterByMedia(entries, mediaFilter);
   const m = new Map<number | null, number>();
-  m.set(null, entries.length);
-  for (const e of entries) {
+  m.set(null, filtered.length);
+  for (const e of filtered) {
     if (e.categoryIds.length === 0) m.set(UNCATEGORIZED, (m.get(UNCATEGORIZED) ?? 0) + 1);
     for (const c of e.categoryIds) m.set(c, (m.get(c) ?? 0) + 1);
   }
@@ -176,6 +232,12 @@ export function noMatchesLine(view: LibraryView): string {
   if (view.unreadOnly && view.downloadedOnly) return "Nothing here is both unread and downloaded.";
   if (view.unreadOnly) return "Everything here is read.";
   if (view.downloadedOnly) return "Nothing here is downloaded yet.";
-  if (view.categoryId === UNCATEGORIZED) return "Every manga is in a category.";
+  if (view.categoryId === UNCATEGORIZED) {
+    return view.mediaFilter === "BOOKS" ? "Every book is in a category." : "Every manga is in a category.";
+  }
+  if (view.categoryId === null) {
+    if (view.mediaFilter === "BOOKS") return "No books in your library yet.";
+    if (view.mediaFilter === "MANGA") return "No manga in your library yet.";
+  }
   return "This category is empty.";
 }

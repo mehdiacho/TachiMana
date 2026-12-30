@@ -3,4 +3,4 @@
 /**
  * A partial update: only the fields present are written.
  */
-export type UiSettingsPatch = { theme?: string, readerFit?: string, readerZoom?: number, readerCoverSolo?: boolean, libraryGrid?: boolean, librarySort?: string, librarySortDescending?: boolean, libraryUnreadOnly?: boolean, libraryDownloadedOnly?: boolean, diskCacheMb?: number, rotated?: boolean, cloudflareBypassEnabled?: boolean, showNsfwSources?: boolean, };
+export type UiSettingsPatch = { theme?: string, readerFit?: string, readerZoom?: number, readerCoverSolo?: boolean, libraryGrid?: boolean, librarySort?: string, librarySortDescending?: boolean, libraryUnreadOnly?: boolean, libraryDownloadedOnly?: boolean, diskCacheMb?: number, rotated?: boolean, cloudflareBypassEnabled?: boolean, showNsfwSources?: boolean, ebookFontFamily?: string, ebookFontSize?: number, ebookLineHeight?: number, ebookMargin?: number, ebookTextAlign?: string, ebookTheme?: string, ebookPaginated?: boolean, libraryMediaFilter?: string, };

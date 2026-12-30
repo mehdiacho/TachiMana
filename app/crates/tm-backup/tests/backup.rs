@@ -616,3 +616,114 @@ fn private_preferences_are_not_carried_into_a_later_backup() {
         vec![pref_with_key("anilist_score_type")]
     );
 }
+
+#[test]
+fn ebook_metadata_locators_bookmarks_and_annotations_round_trip() {
+    let db = Db::open_in_memory().unwrap();
+    let m_id = db
+        .add_to_library(
+            0,
+            &tm_db::SourceManga {
+                url: "Dune.epub".into(),
+                title: "Dune".into(),
+                author: Some("Frank Herbert".into()),
+                ..Default::default()
+            },
+            &[tm_db::SourceChapter {
+                url: "Dune.epub".into(),
+                name: "Dune".into(),
+                date_upload: 100,
+                chapter_number: 1.0,
+                scanlator: None,
+            }],
+        )
+        .unwrap();
+    db.set_media_type(m_id, tm_db::media_type::EBOOK, Some("epub"))
+        .unwrap();
+    let ch = db.chapters(m_id).unwrap().pop().unwrap();
+    let loc_json = r#"{"spineIndex":3,"elementId":"p_42","charOffset":184,"fraction":0.4215}"#;
+    db.mark_progress(ch.id, 4215, 0, false).unwrap();
+    db.set_chapter_memo(
+        ch.id,
+        &serde_json::json!({"ebookLocator": serde_json::from_str::<serde_json::Value>(loc_json).unwrap()})
+            .to_string(),
+    )
+    .unwrap();
+    db.upsert_ebook_bookmark(&tm_db::NewEbookBookmark {
+        manga_id: m_id,
+        chapter_id: ch.id,
+        locator: r#"{"spineIndex":1,"charOffset":0,"fraction":0.1}"#,
+        label: "Opening",
+        excerpt: "A beginning is the time...",
+        created_at: 0,
+        modified_at: 1_000,
+        deleted_at: None,
+    })
+    .unwrap();
+    db.upsert_ebook_annotation(&tm_db::NewEbookAnnotation {
+        sync_uuid: "uuid-1",
+        manga_id: m_id,
+        chapter_id: ch.id,
+        locator_start: r#"{"spineIndex":3,"charOffset":10,"fraction":0.4}"#,
+        locator_end: r#"{"spineIndex":3,"charOffset":35,"fraction":0.41}"#,
+        selected_text: "Fear is the mind-killer",
+        note: "Key quote",
+        color: "green",
+        created_at: 0,
+        modified_at: 2_000,
+        deleted_at: None,
+    })
+    .unwrap();
+
+    let exported = export(&db, &none()).unwrap();
+    let bm = &exported.backup_manga[0];
+    assert_eq!(bm.media_type, 1);
+    assert_eq!(bm.ebook_format.as_deref(), Some("epub"));
+    let memo_val: serde_json::Value = serde_json::from_str(bm.memo()).unwrap();
+    assert_eq!(memo_val["mediaType"], "ebook");
+    assert_eq!(memo_val["ebookFormat"], "epub");
+
+    let bc = &bm.chapters[0];
+    assert!(bc.ebook_locator.is_some());
+    assert_eq!(bc.ebook_bookmarks.len(), 1);
+    assert_eq!(bc.ebook_bookmarks[0].created_at, Some(0));
+    assert_eq!(bc.ebook_annotations.len(), 1);
+    assert_eq!(bc.ebook_annotations[0].created_at, Some(0));
+
+    // Zero epoch timestamps stay on the wire (Option<i64>).
+    let raw = codec::encode(&exported).unwrap();
+    let decoded = codec::decode(&raw).unwrap();
+    assert_eq!(
+        decoded.backup_manga[0].chapters[0].ebook_bookmarks[0].created_at,
+        Some(0)
+    );
+
+    // Import into a clean DB.
+    let dst = Db::open_in_memory().unwrap();
+    import(&dst, &decoded).unwrap();
+    let dst_m = dst.library().unwrap().pop().unwrap();
+    assert_eq!(dst_m.media_type, tm_db::media_type::EBOOK);
+    assert_eq!(dst_m.ebook_format.as_deref(), Some("epub"));
+    let dst_ch = dst.chapters(dst_m.id).unwrap().pop().unwrap();
+    assert_eq!(dst_ch.last_page_read, 4215);
+    assert!(dst_ch.memo.contains("ebookLocator"));
+    assert_eq!(dst.ebook_bookmarks(dst_m.id).unwrap().len(), 1);
+    let dst_anns = dst.ebook_annotations(dst_m.id).unwrap();
+    assert_eq!(dst_anns.len(), 1);
+    assert_eq!(dst_anns[0].note, "Key quote");
+    assert_eq!(dst_anns[0].color, "green");
+
+    // Legacy v30 backup fallback (media_type = 0, memo = {"mediaType":"ebook","ebookFormat":"pdf"})
+    let mut legacy = BackupManga::new(0, "Legacy.pdf");
+    legacy.title = "Legacy".into();
+    legacy.memo = Some(r#"{"mediaType":"ebook","ebookFormat":"pdf"}"#.into());
+    let legacy_b = Backup {
+        backup_manga: vec![legacy],
+        ..Default::default()
+    };
+    let legacy_db = Db::open_in_memory().unwrap();
+    import(&legacy_db, &legacy_b).unwrap();
+    let lm = legacy_db.library().unwrap().pop().unwrap();
+    assert_eq!(lm.media_type, tm_db::media_type::EBOOK);
+    assert_eq!(lm.ebook_format.as_deref(), Some("pdf"));
+}

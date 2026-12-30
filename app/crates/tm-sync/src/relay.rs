@@ -79,7 +79,9 @@ pub fn peer_dir_segments(profile_id: &str, device_id: &str) -> Vec<String> {
 
 fn validate_relay_params(link_key: &str, profile_id: &str, device_id: &str) -> Result<()> {
     if link_key.is_empty() {
-        return Err(SyncError::Protocol("relay link_key must not be empty".into()));
+        return Err(SyncError::Protocol(
+            "relay link_key must not be empty".into(),
+        ));
     }
     if profile_id.is_empty() || profile_id.contains('/') || profile_id.contains('\\') {
         return Err(SyncError::Protocol("relay profile_id is invalid".into()));

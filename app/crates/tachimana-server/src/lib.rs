@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use axum::body::Body;
 use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
@@ -75,6 +76,10 @@ pub struct HelloResponse {
     pub chapter_count: usize,
 }
 
+fn default_media_type() -> String {
+    "manga".to_owned()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexedChapter {
@@ -85,6 +90,10 @@ pub struct IndexedChapter {
     pub file: String,
     pub size_bytes: u64,
     pub is_nsfw: bool,
+    #[serde(default = "default_media_type")]
+    pub media_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,6 +149,8 @@ pub struct LibraryStats {
 #[derive(Debug, Clone)]
 struct IndexedEntry {
     path: PathBuf,
+    file_name: String,
+    media_type: String,
     is_restricted: bool,
 }
 
@@ -388,7 +399,9 @@ fn has_readable_at_depth_2(source_dir: &Path) -> bool {
         }
         if let Ok(files) = std::fs::read_dir(m.path()) {
             for f in files.filter_map(Result::ok) {
-                if f.path().is_file() && tm_archive::is_readable(&f.path()) {
+                let fp = f.path();
+                if fp.is_file() && (tm_archive::is_readable(&fp) || tm_archive::is_ebook_path(&fp))
+                {
                     return true;
                 }
             }
@@ -425,16 +438,26 @@ fn scan_library(library: &str, is_private_lib: bool, lib_root: &Path, cache: &mu
             };
             for file_entry in files.filter_map(Result::ok) {
                 let file_path = file_entry.path();
-                if !file_path.is_file() || !tm_archive::is_readable(&file_path) {
+                if !file_path.is_file() {
                     continue;
                 }
                 let file_name = file_entry.file_name().to_string_lossy().into_owned();
+                let (media_type, format) =
+                    if let Some(fmt) = tm_archive::ebook_extension(&file_name) {
+                        ("ebook".to_owned(), Some(fmt.to_owned()))
+                    } else if tm_archive::is_readable(&file_path) {
+                        ("manga".to_owned(), None)
+                    } else {
+                        continue;
+                    };
                 let size_bytes = file_entry.metadata().map(|m| m.len()).unwrap_or(0);
                 let hash = chapter_hash(library, &src_name, &manga_name, &file_name);
                 cache.by_hash.insert(
                     hash.clone(),
                     IndexedEntry {
                         path: file_path,
+                        file_name: file_name.clone(),
+                        media_type: media_type.clone(),
                         is_restricted: is_private_lib || nsfw,
                     },
                 );
@@ -446,6 +469,8 @@ fn scan_library(library: &str, is_private_lib: bool, lib_root: &Path, cache: &mu
                     file: file_name,
                     size_bytes,
                     is_nsfw: nsfw,
+                    media_type,
+                    format,
                 });
             }
         }
@@ -509,6 +534,7 @@ async fn hello(State(state): State<AppState>, headers: HeaderMap) -> Json<HelloR
         capabilities: vec![
             "instant-index/1".to_owned(),
             "page-stream/1".to_owned(),
+            "ebook-stream/1".to_owned(),
             "relay-storage/1".to_owned(),
             "queue/2".to_owned(),
         ],
@@ -836,6 +862,9 @@ async fn get_pages(
     if entry.is_restricted && !state.is_unlocked(&headers) {
         return StatusCode::NOT_FOUND.into_response();
     }
+    if entry.media_type != "manga" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let _permit = match state.page_semaphore.clone().acquire_owned().await {
         Ok(p) => p,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
@@ -893,6 +922,168 @@ async fn get_page(
     }
 }
 
+enum ParsedRange {
+    Full,
+    Partial { start: u64, end: u64 },
+    Unsatisfiable,
+}
+
+fn parse_range_header(headers: &HeaderMap, total_len: u64) -> ParsedRange {
+    let Some(raw) = headers.get(header::RANGE).and_then(|v| v.to_str().ok()) else {
+        return ParsedRange::Full;
+    };
+    let Some(spec) = raw.trim().strip_prefix("bytes=") else {
+        return ParsedRange::Full;
+    };
+    if spec.contains(',') {
+        return ParsedRange::Full;
+    }
+    let Some((start_s, end_s)) = spec.trim().split_once('-') else {
+        return ParsedRange::Unsatisfiable;
+    };
+    if total_len == 0 {
+        return ParsedRange::Unsatisfiable;
+    }
+    if start_s.is_empty() {
+        let Ok(suffix) = end_s.parse::<u64>() else {
+            return ParsedRange::Unsatisfiable;
+        };
+        if suffix == 0 {
+            return ParsedRange::Unsatisfiable;
+        }
+        let start = total_len.saturating_sub(suffix);
+        return ParsedRange::Partial {
+            start,
+            end: total_len - 1,
+        };
+    }
+    let Ok(start) = start_s.parse::<u64>() else {
+        return ParsedRange::Unsatisfiable;
+    };
+    if start >= total_len {
+        return ParsedRange::Unsatisfiable;
+    }
+    if end_s.is_empty() {
+        return ParsedRange::Partial {
+            start,
+            end: total_len - 1,
+        };
+    }
+    let Ok(end) = end_s.parse::<u64>() else {
+        return ParsedRange::Unsatisfiable;
+    };
+    if end < start {
+        return ParsedRange::Unsatisfiable;
+    }
+    ParsedRange::Partial {
+        start,
+        end: end.min(total_len - 1),
+    }
+}
+
+async fn get_ebook(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    AxumPath(hash): AxumPath<String>,
+) -> Response {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+    let Some(entry) = state.entry_for_hash(&hash) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    if entry.is_restricted && !state.is_unlocked(&headers) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if entry.media_type != "ebook" {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let _permit = match state.page_semaphore.clone().acquire_owned().await {
+        Ok(p) => p,
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    };
+    let mut file = match tokio::fs::File::open(&entry.path).await {
+        Ok(f) => f,
+        Err(_) => return StatusCode::NOT_FOUND.into_response(),
+    };
+    let Ok(meta) = file.metadata().await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let total_len = meta.len();
+    let cache_control = if entry.is_restricted {
+        "private, no-store"
+    } else {
+        "public, max-age=31536000, immutable"
+    };
+    let content_type = tm_archive::ebook_mime_type(&entry.file_name);
+
+    match parse_range_header(&headers, total_len) {
+        ParsedRange::Unsatisfiable => {
+            let mut resp = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
+            resp.headers_mut().insert(
+                header::ACCEPT_RANGES,
+                header::HeaderValue::from_static("bytes"),
+            );
+            resp.headers_mut().insert(
+                header::CACHE_CONTROL,
+                header::HeaderValue::from_static(cache_control),
+            );
+            if let Ok(cr) = header::HeaderValue::from_str(&format!("bytes */{total_len}")) {
+                resp.headers_mut().insert(header::CONTENT_RANGE, cr);
+            }
+            resp
+        }
+        ParsedRange::Partial { start, end } => {
+            if file.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+            let range_len = end.saturating_sub(start).saturating_add(1);
+            let body = Body::from_stream(tokio_util::io::ReaderStream::new(file.take(range_len)));
+            let mut resp = (
+                StatusCode::PARTIAL_CONTENT,
+                [
+                    (header::CONTENT_TYPE, content_type),
+                    (header::CACHE_CONTROL, cache_control),
+                ],
+                body,
+            )
+                .into_response();
+            resp.headers_mut().insert(
+                header::ACCEPT_RANGES,
+                header::HeaderValue::from_static("bytes"),
+            );
+            if let Ok(cr) =
+                header::HeaderValue::from_str(&format!("bytes {start}-{end}/{total_len}"))
+            {
+                resp.headers_mut().insert(header::CONTENT_RANGE, cr);
+            }
+            if let Ok(cl) = header::HeaderValue::from_str(&range_len.to_string()) {
+                resp.headers_mut().insert(header::CONTENT_LENGTH, cl);
+            }
+            resp
+        }
+        ParsedRange::Full => {
+            let body = Body::from_stream(tokio_util::io::ReaderStream::new(file));
+            let mut resp = (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, content_type),
+                    (header::CACHE_CONTROL, cache_control),
+                ],
+                body,
+            )
+                .into_response();
+            resp.headers_mut().insert(
+                header::ACCEPT_RANGES,
+                header::HeaderValue::from_static("bytes"),
+            );
+            if let Ok(cl) = header::HeaderValue::from_str(&total_len.to_string()) {
+                resp.headers_mut().insert(header::CONTENT_LENGTH, cl);
+            }
+            resp
+        }
+    }
+}
+
 async fn dashboard() -> Html<&'static str> {
     Html(DASHBOARD_HTML)
 }
@@ -909,6 +1100,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/auth/lock", post(post_lock))
         .route("/v1/pages/{hash}", get(get_pages))
         .route("/v1/page/{hash}/{index}", get(get_page))
+        .route("/v1/ebook/{hash}", get(get_ebook))
         .with_state(state)
 }
 

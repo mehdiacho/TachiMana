@@ -3,9 +3,58 @@
 // category, so any of them is one click away.
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Rows3, Tags } from "lucide-react";
+import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { Chip } from "../../components/ui";
+import { MEDIA_FILTERS, type LibraryMediaFilter } from "../../lib/libraryView";
 import s from "./Library.module.css";
+
+export function MediaSwitcher({
+  value,
+  counts,
+  onChange,
+}: {
+  value: LibraryMediaFilter;
+  counts: { all: number; manga: number; books: number };
+  onChange: (next: LibraryMediaFilter) => void;
+}) {
+  const reduceMotion = useReducedMotion();
+  const countOf = (id: LibraryMediaFilter) =>
+    id === "ALL" ? counts.all : id === "MANGA" ? counts.manga : counts.books;
+
+  return (
+    <div className={s.mediaWrap}>
+      <LayoutGroup id="library-media">
+        <div className={s.mediaTrack} role="tablist" aria-label="Media type">
+          {MEDIA_FILTERS.map((tab) => {
+            const active = value === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                className={s.mediaTab}
+                data-active={active}
+                onClick={() => onChange(tab.id)}
+              >
+                {active && (
+                  <motion.div
+                    layoutId="library-media-pill"
+                    className={s.mediaPill}
+                    transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 380, damping: 32 }}
+                  />
+                )}
+                <span className={s.mediaLabel}>{tab.label}</span>
+                <span className={s.mediaCount}>{countOf(tab.id)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </LayoutGroup>
+    </div>
+  );
+}
 
 export interface CategoryChoice {
   /** null = All. */

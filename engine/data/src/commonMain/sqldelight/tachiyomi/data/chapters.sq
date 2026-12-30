@@ -140,3 +140,6 @@ UPDATE chapters SET
     version = :version,
     memo = :memo
 WHERE _id = :chapterId;
+
+setMemo:
+UPDATE chapters SET memo = :memo WHERE _id = :chapterId;

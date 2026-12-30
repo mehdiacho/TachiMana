@@ -15,6 +15,7 @@ import { pendingLabel, updateLine } from "../../lib/update";
 import { useUpdateFlow } from "../../hooks/useUpdateFlow";
 import { helperLine } from "../../lib/helper";
 import { useUi } from "../../store/ui";
+import o from "../../components/OneUi9.module.css";
 import { NasSection } from "./NasSection";
 import s from "./Settings.module.css";
 
@@ -46,7 +47,9 @@ function AniListRow() {
   return (
     <>
       <div className={s.row}>
-        <TrendingUp size={20} className={s.rowIcon} />
+        <span className={o.iconBadge}>
+          <TrendingUp size={20} className={s.rowIcon} />
+        </span>
         <div className={s.rowText}>
           <span className={s.rowTitle}>AniList</span>
           <span className={s.rowDesc}>
@@ -97,7 +100,9 @@ function HelperRow() {
   return (
     <>
       <div className={s.row}>
-        <Puzzle size={20} className={s.rowIcon} />
+        <span className={o.iconBadge}>
+          <Puzzle size={20} className={s.rowIcon} />
+        </span>
         <div className={s.rowText}>
           <span className={s.rowTitle}>Extension helper</span>
           <span className={s.rowDesc}>{download.pending ? helperProgressLine(progress) : h ? helperLine(h) : <Skeleton width={220} height={12} />}</span>
@@ -126,7 +131,9 @@ function UpdateRow({ version, readOnly }: { version: string; readOnly: boolean }
   return (
     <>
       <div className={s.row}>
-        <Info size={20} className={s.rowIcon} />
+        <span className={o.iconBadge}>
+          <Info size={20} className={s.rowIcon} />
+        </span>
         <div className={s.rowText}>
           <span className={s.rowTitle}>TachiMana {version || <Skeleton width={40} height={12} className={s.inlineSkeleton} />}</span>
           <span className={s.rowDesc}>
@@ -222,76 +229,92 @@ export function SettingsScreen() {
 
   const pages: Record<SettingsPageId, ReactNode> = {
     profiles: (
-      <Item id="profiles" found={found}>
-        <ProfilesSection />
-      </Item>
+      <div className={o.group}>
+        <Item id="profiles" found={found}>
+          <ProfilesSection />
+        </Item>
+      </div>
     ),
     appearance: (
       <>
-        <Item id="theme" found={found}>
-          <div className={s.section}>Theme</div>
-          <div className={s.cards} role="radiogroup" aria-label="Theme">
-            {THEMES.map((t) => {
-              const active = st?.theme === t.id;
-              // The preview paints each theme's own colours, which is what it previews.
-              return (
-                <button key={t.id} type="button" role="radio" aria-checked={active} className={s.card} data-active={active} onClick={() => save.mutate({ theme: t.id })}>
-                  <div className={s.mock} style={{ background: t.bg }}>
-                    <div className={s.mockCover} style={{ background: t.surface }} />
-                    <div className={s.mockLines}>
-                      <div className={s.mockLine} style={{ background: t.fg, opacity: 0.8, width: "80%" }} />
-                      <div className={s.mockLine} style={{ background: t.fg, opacity: 0.35, width: "55%" }} />
-                      <div className={s.mockBtn} style={{ background: t.accent }} />
-                    </div>
-                  </div>
-                  <div className={s.cardLabel}>
-                    {active ? <CheckCircle2 size={16} color="var(--tm-color-accent)" /> : <Circle size={16} opacity={0.4} />}
-                    {t.name}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </Item>
-        <Item id="rotation" found={found}>
-          <div className={s.row}>
-            <RotateCw size={20} className={s.rowIcon} />
-            <div className={s.rowText}>
-              <span className={s.rowTitle}>Portrait rotation</span>
-              <span className={s.rowDesc}>Turns the whole app 90° for a monitor on its side. Remembered between launches.</span>
+        <div className={o.group}>
+          <Item id="theme" found={found}>
+            <div className={o.cardPad}>
+              <div className={s.section}>Theme</div>
+              <div className={s.cards} role="radiogroup" aria-label="Theme">
+                {THEMES.map((t) => {
+                  const active = st?.theme === t.id;
+                  // The preview paints each theme's own colours, which is what it previews.
+                  return (
+                    <button key={t.id} type="button" role="radio" aria-checked={active} className={s.card} data-active={active} onClick={() => save.mutate({ theme: t.id })}>
+                      <div className={s.mock} style={{ background: t.bg }}>
+                        <div className={s.mockCover} style={{ background: t.surface }} />
+                        <div className={s.mockLines}>
+                          <div className={s.mockLine} style={{ background: t.fg, opacity: 0.8, width: "80%" }} />
+                          <div className={s.mockLine} style={{ background: t.fg, opacity: 0.35, width: "55%" }} />
+                          <div className={s.mockBtn} style={{ background: t.accent }} />
+                        </div>
+                      </div>
+                      <div className={s.cardLabel}>
+                        {active ? <CheckCircle2 size={16} color="var(--tm-color-accent)" /> : <Circle size={16} opacity={0.4} />}
+                        {t.name}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <span className={s.kbd}>Ctrl+Alt+R</span>
-            <Toggle
-              label="Portrait rotation"
-              checked={rotated}
-              onChange={(v) => {
-                setRotated(v);
-                save.mutate({ rotated: v });
-              }}
-            />
-          </div>
-        </Item>
+          </Item>
+        </div>
+        <div className={o.group}>
+          <Item id="rotation" found={found}>
+            <div className={s.row}>
+              <span className={o.iconBadge}>
+                <RotateCw size={20} className={s.rowIcon} />
+              </span>
+              <div className={s.rowText}>
+                <span className={s.rowTitle}>Portrait rotation</span>
+                <span className={s.rowDesc}>Turns the whole app 90° for a monitor on its side. Remembered between launches.</span>
+              </div>
+              <span className={s.kbd}>Ctrl+Alt+R</span>
+              <Toggle
+                label="Portrait rotation"
+                checked={rotated}
+                onChange={(v) => {
+                  setRotated(v);
+                  save.mutate({ rotated: v });
+                }}
+              />
+            </div>
+          </Item>
+        </div>
       </>
     ),
     reader: (
-      <Item id="beside" found={found}>
-        <div className={s.row}>
-          <PanelLeftClose size={20} className={s.rowIcon} />
-          <div className={s.rowText}>
-            <span className={s.rowTitle}>Read beside the library</span>
-            <span className={s.rowDesc}>
-              Chapters open in the manga's pane with the library list still beside them. Full screen still takes the whole window. Off by default; the reader's top bar has the same switch.
+      <div className={o.group}>
+        <Item id="beside" found={found}>
+          <div className={s.row}>
+            <span className={o.iconBadge}>
+              <PanelLeftClose size={20} className={s.rowIcon} />
             </span>
+            <div className={s.rowText}>
+              <span className={s.rowTitle}>Read beside the library</span>
+              <span className={s.rowDesc}>
+                Chapters open in the manga's pane with the library list still beside them. Full screen still takes the whole window. Off by default; the reader's top bar has the same switch.
+              </span>
+            </div>
+            <Toggle label="Read beside the library" checked={beside} onChange={setBeside} />
           </div>
-          <Toggle label="Read beside the library" checked={beside} onChange={setBeside} />
-        </div>
-      </Item>
+        </Item>
+      </div>
     ),
     browse: (
-      <>
+      <div className={o.group}>
         <Item id="nsfw" found={found}>
           <div className={s.row}>
-            <EyeOff size={20} className={s.rowIcon} />
+            <span className={o.iconBadge}>
+              <EyeOff size={20} className={s.rowIcon} />
+            </span>
             <div className={s.rowText}>
               <span className={s.rowTitle}>Show NSFW sources</span>
               <span className={s.rowDesc}>
@@ -304,7 +327,9 @@ export function SettingsScreen() {
         </Item>
         <Item id="cloudflare" found={found}>
           <div className={s.row}>
-            <ShieldCheck size={20} className={s.rowIcon} />
+            <span className={o.iconBadge}>
+              <ShieldCheck size={20} className={s.rowIcon} />
+            </span>
             <div className={s.rowText}>
               <span className={s.rowTitle}>Cloudflare bypass</span>
               <span className={s.rowDesc}>
@@ -317,93 +342,109 @@ export function SettingsScreen() {
         <Item id="helper" found={found}>
           <HelperRow />
         </Item>
-      </>
+      </div>
     ),
     tracking: (
-      <Item id="anilist" found={found}>
-        <AniListRow />
-      </Item>
+      <div className={o.group}>
+        <Item id="anilist" found={found}>
+          <AniListRow />
+        </Item>
+      </div>
     ),
     storage: (
       <>
-        <Item id="data-folder" found={found}>
-          <div className={s.row}>
-            <Database size={20} className={s.rowIcon} />
-            <div className={s.rowText}>
-              <span className={s.rowTitle}>Data folder</span>
-              <span className={s.rowDesc}>{info.data?.dataDir ?? <Skeleton width={260} height={12} />}</span>
-            </div>
-            <TextButton busy={openFolder.pending} onClick={() => void openFolder.run("data")}>
-              Open folder
-            </TextButton>
-          </div>
-        </Item>
-        <Item id="local-folder" found={found}>
-          <div className={s.row}>
-            <FolderOpen size={20} className={s.rowIcon} />
-            <div className={s.rowText}>
-              <span className={s.rowTitle}>Local manga folder</span>
-              <span className={s.rowDesc}>{info.data?.localDir ?? <Skeleton width={260} height={12} />}</span>
-            </div>
-            <TextButton busy={openFolder.pending} onClick={() => void openFolder.run("local")}>
-              Open folder
-            </TextButton>
-          </div>
-        </Item>
-        <Item id="cache" found={found}>
-          <div className={s.row}>
-            <HardDrive size={20} className={s.rowIcon} />
-            <div className={s.rowText}>
-              <span className={s.rowTitle}>Page cache</span>
-              <span className={s.rowDesc}>
-                {usage.data ? (
-                  `${fmtBytes(usage.data.bytes)} used of ${fmtBytes(usage.data.capBytes)} · ${usage.data.entries} pages`
-                ) : (
-                  <Skeleton width={200} height={12} />
-                )}
+        <div className={o.group}>
+          <Item id="data-folder" found={found}>
+            <div className={s.row}>
+              <span className={o.iconBadge}>
+                <Database size={20} className={s.rowIcon} />
               </span>
+              <div className={s.rowText}>
+                <span className={s.rowTitle}>Data folder</span>
+                <span className={s.rowDesc}>{info.data?.dataDir ?? <Skeleton width={260} height={12} />}</span>
+              </div>
+              <TextButton busy={openFolder.pending} onClick={() => void openFolder.run("data")}>
+                Open folder
+              </TextButton>
             </div>
-            <select
-              className={s.select}
-              aria-label="Page cache size"
-              value={st?.diskCacheMb ?? 10240}
-              onChange={(e) =>
-                save.mutate({ diskCacheMb: Number(e.target.value) }, { onSuccess: () => void qc.invalidateQueries({ queryKey: keys.cache }) })
-              }
-            >
-              {CACHE_SIZES.map((mb) => (
-                <option key={mb} value={mb}>
-                  {mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`}
-                </option>
-              ))}
-            </select>
-            <TextButton busy={clear.pending} onClick={() => void clear.run()}>
-              {!clear.pending && <Trash2 size={14} />}
-              {clear.pending ? "Clearing…" : "Clear"}
-            </TextButton>
-          </div>
-        </Item>
+          </Item>
+          <Item id="local-folder" found={found}>
+            <div className={s.row}>
+              <span className={o.iconBadge}>
+                <FolderOpen size={20} className={s.rowIcon} />
+              </span>
+              <div className={s.rowText}>
+                <span className={s.rowTitle}>Local manga folder</span>
+                <span className={s.rowDesc}>{info.data?.localDir ?? <Skeleton width={260} height={12} />}</span>
+              </div>
+              <TextButton busy={openFolder.pending} onClick={() => void openFolder.run("local")}>
+                Open folder
+              </TextButton>
+            </div>
+          </Item>
+          <Item id="cache" found={found}>
+            <div className={s.row}>
+              <span className={o.iconBadge}>
+                <HardDrive size={20} className={s.rowIcon} />
+              </span>
+              <div className={s.rowText}>
+                <span className={s.rowTitle}>Page cache</span>
+                <span className={s.rowDesc}>
+                  {usage.data ? (
+                    `${fmtBytes(usage.data.bytes)} used of ${fmtBytes(usage.data.capBytes)} · ${usage.data.entries} pages`
+                  ) : (
+                    <Skeleton width={200} height={12} />
+                  )}
+                </span>
+              </div>
+              <select
+                className={s.select}
+                aria-label="Page cache size"
+                value={st?.diskCacheMb ?? 10240}
+                onChange={(e) =>
+                  save.mutate({ diskCacheMb: Number(e.target.value) }, { onSuccess: () => void qc.invalidateQueries({ queryKey: keys.cache }) })
+                }
+              >
+                {CACHE_SIZES.map((mb) => (
+                  <option key={mb} value={mb}>
+                    {mb >= 1024 ? `${mb / 1024} GB` : `${mb} MB`}
+                  </option>
+                ))}
+              </select>
+              <TextButton busy={clear.pending} onClick={() => void clear.run()}>
+                {!clear.pending && <Trash2 size={14} />}
+                {clear.pending ? "Clearing…" : "Clear"}
+              </TextButton>
+            </div>
+          </Item>
+        </div>
         <Item id="nas" found={found}>
           <NasSection />
         </Item>
       </>
     ),
     sync: (
-      <Item id="sync" found={found}>
-        <button type="button" className={`${s.row} ${s.navRow}`} onClick={() => setScreen("sync")}>
-          <RefreshCw size={20} className={s.rowIcon} />
-          <div className={s.rowText}>
-            <span className={s.rowTitle}>Sync and backups</span>
-            <span className={s.rowDesc}>Link a phone or another computer, keep libraries in step, or save and restore a backup file.</span>
-          </div>
-          <ChevronRight size={20} className={s.rowIcon} />
-        </button>
-      </Item>
+      <div className={o.group}>
+        <Item id="sync" found={found}>
+          <button type="button" className={`${s.row} ${s.navRow}`} onClick={() => setScreen("sync")}>
+            <span className={o.iconBadge}>
+              <RefreshCw size={20} className={s.rowIcon} />
+            </span>
+            <div className={s.rowText}>
+              <span className={s.rowTitle}>Sync and backups</span>
+              <span className={s.rowDesc}>Link a phone or another computer, keep libraries in step, or save and restore a backup file.</span>
+            </div>
+            <ChevronRight size={20} className={s.rowIcon} />
+          </button>
+        </Item>
+      </div>
     ),
     about: (
-      <Item id="version" found={found}>
-        <UpdateRow version={info.data?.version ?? ""} readOnly={info.data?.readOnly ?? false} />
-      </Item>
+      <div className={o.group}>
+        <Item id="version" found={found}>
+          <UpdateRow version={info.data?.version ?? ""} readOnly={info.data?.readOnly ?? false} />
+        </Item>
+      </div>
     ),
   };
 
@@ -462,7 +503,9 @@ export function SettingsScreen() {
               const Icon = PAGE_ICONS[p.id];
               return (
                 <button key={p.id} type="button" className={s.page} data-active={p.id === pageId} aria-current={p.id === pageId ? "page" : undefined} onClick={() => setChosen(p.id)}>
-                  <Icon size={20} className={s.rowIcon} />
+                  <span className={o.iconBadge}>
+                    <Icon size={20} className={s.rowIcon} />
+                  </span>
                   <span className={s.pageText}>
                     <span className={s.pageName}>{p.name}</span>
                     <span className={s.pageAbout}>{p.about}</span>

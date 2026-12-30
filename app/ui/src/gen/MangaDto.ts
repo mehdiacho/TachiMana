@@ -11,4 +11,12 @@ source: string, url: string, title: string, favorite: boolean, author: string | 
 /**
  * Bumped when the cover changes, so `tm://cover/<id>?v=<coverVersion>` busts the cache.
  */
-coverVersion: number, };
+coverVersion: number, 
+/**
+ * Media type: `0` = manga/comic, `1` = ebook.
+ */
+mediaType?: number, 
+/**
+ * Ebook format when `mediaType == 1` (`"epub"`, `"pdf"`, `"fb2"`, `"mobi"`, `"azw3"`, `"txt"`).
+ */
+ebookFormat?: string | null, };

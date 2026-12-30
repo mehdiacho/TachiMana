@@ -34,6 +34,12 @@ pub struct MangaDto {
     /// Bumped when the cover changes, so `tm://cover/<id>?v=<coverVersion>` busts the cache.
     #[ts(type = "number")]
     pub cover_version: i64,
+    /// Media type: `0` = manga/comic, `1` = ebook.
+    #[ts(optional)]
+    pub media_type: Option<i32>,
+    /// Ebook format when `mediaType == 1` (`"epub"`, `"pdf"`, `"fb2"`, `"mobi"`, `"azw3"`, `"txt"`).
+    #[ts(optional = nullable)]
+    pub ebook_format: Option<String>,
 }
 
 impl From<&tm_db::Manga> for MangaDto {
@@ -62,6 +68,8 @@ impl From<&tm_db::Manga> for MangaDto {
             last_update: m.last_update.unwrap_or(0),
             is_local: m.is_local(),
             cover_version: m.cover_last_modified,
+            media_type: Some(i32::try_from(m.media_type).unwrap_or(0)),
+            ebook_format: m.ebook_format.clone(),
         }
     }
 }
@@ -136,6 +144,9 @@ pub struct ChapterDto {
     pub downloaded: bool,
     /// The NAS holds this chapter, as far as the last listing of its folder knows.
     pub on_nas: bool,
+    /// Optional serialized `ebookLocator` JSON from `chapters.memo`.
+    #[ts(optional = nullable)]
+    pub ebook_locator: Option<String>,
 }
 
 impl From<&tm_db::Chapter> for ChapterDto {
@@ -155,6 +166,7 @@ impl From<&tm_db::Chapter> for ChapterDto {
             date_upload: c.date_upload,
             downloaded: false,
             on_nas: false,
+            ebook_locator: crate::ebook::extract_ebook_locator(&c.memo),
         }
     }
 }
@@ -286,6 +298,22 @@ pub struct UiSettings {
     pub rotated: bool,
     pub cloudflare_bypass_enabled: bool,
     pub show_nsfw_sources: bool,
+    #[ts(optional)]
+    pub ebook_font_family: Option<String>,
+    #[ts(optional)]
+    pub ebook_font_size: Option<i32>,
+    #[ts(optional)]
+    pub ebook_line_height: Option<f64>,
+    #[ts(optional)]
+    pub ebook_margin: Option<i32>,
+    #[ts(optional)]
+    pub ebook_text_align: Option<String>,
+    #[ts(optional)]
+    pub ebook_theme: Option<String>,
+    #[ts(optional)]
+    pub ebook_paginated: Option<bool>,
+    #[ts(optional)]
+    pub library_media_filter: Option<String>,
 }
 
 /// A partial update: only the fields present are written.
@@ -319,6 +347,22 @@ pub struct UiSettingsPatch {
     pub cloudflare_bypass_enabled: Option<bool>,
     #[ts(optional)]
     pub show_nsfw_sources: Option<bool>,
+    #[ts(optional)]
+    pub ebook_font_family: Option<String>,
+    #[ts(optional)]
+    pub ebook_font_size: Option<i32>,
+    #[ts(optional)]
+    pub ebook_line_height: Option<f64>,
+    #[ts(optional)]
+    pub ebook_margin: Option<i32>,
+    #[ts(optional)]
+    pub ebook_text_align: Option<String>,
+    #[ts(optional)]
+    pub ebook_theme: Option<String>,
+    #[ts(optional)]
+    pub ebook_paginated: Option<bool>,
+    #[ts(optional)]
+    pub library_media_filter: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -628,4 +672,214 @@ pub struct RecentDto {
     /// Epoch milliseconds.
     #[ts(type = "number")]
     pub last_read: i64,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ebook Reader & Study Tools (Milestone M4)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookTocEntryDto {
+    pub title: String,
+    pub spine_index: Option<u32>,
+    pub anchor: Option<String>,
+    pub children: Vec<EbookTocEntryDto>,
+}
+
+impl From<&tm_ebook::TocEntry> for EbookTocEntryDto {
+    fn from(t: &tm_ebook::TocEntry) -> Self {
+        Self {
+            title: t.title.clone(),
+            spine_index: t.spine_index.and_then(|i| u32::try_from(i).ok()),
+            anchor: t.anchor.clone(),
+            children: t.children.iter().map(Self::from).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookChapterMetaDto {
+    pub index: u32,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookDocumentDto {
+    #[ts(type = "number")]
+    pub manga_id: i64,
+    #[ts(type = "number")]
+    pub chapter_id: i64,
+    pub format: String,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub subjects: Vec<String>,
+    pub page_count: Option<u32>,
+    pub chapter_count: u32,
+    pub toc: Vec<EbookTocEntryDto>,
+    pub chapters: Vec<EbookChapterMetaDto>,
+    /// URL path suffix for streaming raw ebook bytes (`ebook/<chapterId>/file`).
+    pub file_url: String,
+    #[ts(type = "number")]
+    pub last_page_read: i64,
+    pub read: bool,
+    pub locator_json: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookChapterContentDto {
+    #[ts(type = "number")]
+    pub chapter_id: i64,
+    pub index: u32,
+    pub title: String,
+    pub html: String,
+    pub plain_text: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookBookmarkDto {
+    #[ts(type = "number")]
+    pub id: i64,
+    #[ts(type = "number")]
+    pub manga_id: i64,
+    #[ts(type = "number")]
+    pub chapter_id: i64,
+    pub locator: String,
+    pub label: String,
+    pub excerpt: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[ts(type = "number")]
+    pub modified_at: i64,
+}
+
+impl From<&tm_db::EbookBookmark> for EbookBookmarkDto {
+    fn from(b: &tm_db::EbookBookmark) -> Self {
+        Self {
+            id: b.id,
+            manga_id: b.manga_id,
+            chapter_id: b.chapter_id,
+            locator: b.locator.clone(),
+            label: b.label.clone(),
+            excerpt: b.excerpt.clone(),
+            created_at: b.created_at,
+            modified_at: b.modified_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookBookmarkUpsertDto {
+    #[ts(type = "number")]
+    pub manga_id: i64,
+    #[ts(type = "number")]
+    pub chapter_id: i64,
+    pub locator: String,
+    pub label: String,
+    pub excerpt: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookAnnotationDto {
+    #[ts(type = "number")]
+    pub id: i64,
+    pub sync_uuid: String,
+    #[ts(type = "number")]
+    pub manga_id: i64,
+    #[ts(type = "number")]
+    pub chapter_id: i64,
+    pub locator_start: String,
+    pub locator_end: String,
+    pub selected_text: String,
+    pub note: String,
+    pub color: String,
+    #[ts(type = "number")]
+    pub created_at: i64,
+    #[ts(type = "number")]
+    pub modified_at: i64,
+}
+
+impl From<&tm_db::EbookAnnotation> for EbookAnnotationDto {
+    fn from(a: &tm_db::EbookAnnotation) -> Self {
+        Self {
+            id: a.id,
+            sync_uuid: a.sync_uuid.clone(),
+            manga_id: a.manga_id,
+            chapter_id: a.chapter_id,
+            locator_start: a.locator_start.clone(),
+            locator_end: a.locator_end.clone(),
+            selected_text: a.selected_text.clone(),
+            note: a.note.clone(),
+            color: a.color.clone(),
+            created_at: a.created_at,
+            modified_at: a.modified_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookAnnotationUpsertDto {
+    #[ts(optional = nullable)]
+    pub sync_uuid: Option<String>,
+    #[ts(type = "number")]
+    pub manga_id: i64,
+    #[ts(type = "number")]
+    pub chapter_id: i64,
+    pub locator_start: String,
+    pub locator_end: String,
+    pub selected_text: String,
+    pub note: String,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookSearchMatchDto {
+    pub char_offset: u32,
+    pub snippet: String,
+    pub match_start: u32,
+    pub match_len: u32,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookSearchHitDto {
+    pub chapter_index: u32,
+    pub chapter_title: String,
+    pub matches: Vec<EbookSearchMatchDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct EbookProgressDto {
+    #[ts(type = "number")]
+    pub chapter_id: i64,
+    /// 0-based page index for PDF, or integer permille `0..10000` for reflowable formats.
+    #[ts(type = "number")]
+    pub last_page_read: i64,
+    #[ts(type = "number")]
+    pub pages_left: i64,
+    pub read: bool,
+    /// Canonical `ebookLocator` JSON string stored in `chapters.memo`.
+    #[ts(optional = nullable)]
+    pub locator_json: Option<String>,
 }

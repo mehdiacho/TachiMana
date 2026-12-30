@@ -18,6 +18,12 @@ pub mod viewer {
     pub const DOUBLE: i64 = 6;
 }
 
+/// Media type classification on `mangas.media_type`.
+pub mod media_type {
+    pub const MANGA: i64 = 0;
+    pub const EBOOK: i64 = 1;
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Manga {
     pub id: i64,
@@ -45,6 +51,8 @@ pub struct Manga {
     pub last_modified_at: i64,
     pub favorite_modified_at: Option<i64>,
     pub memo: String,
+    pub media_type: i64,
+    pub ebook_format: Option<String>,
 }
 
 impl Manga {
@@ -75,11 +83,17 @@ impl Manga {
             last_modified_at: r.get("last_modified_at")?,
             favorite_modified_at: r.get("favorite_modified_at")?,
             memo: r.get("memo")?,
+            media_type: r.get("media_type")?,
+            ebook_format: r.get("ebook_format")?,
         })
     }
 
     pub fn is_local(&self) -> bool {
         self.source == LOCAL_SOURCE
+    }
+
+    pub fn is_ebook(&self) -> bool {
+        self.media_type == media_type::EBOOK
     }
 }
 
@@ -235,4 +249,68 @@ pub struct SourceChapter {
     pub date_upload: i64,
     pub chapter_number: f64,
     pub scanlator: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EbookBookmark {
+    pub id: i64,
+    pub manga_id: i64,
+    pub chapter_id: i64,
+    pub locator: String,
+    pub label: String,
+    pub excerpt: String,
+    pub created_at: i64,
+    pub modified_at: i64,
+    pub deleted_at: Option<i64>,
+}
+
+impl EbookBookmark {
+    pub fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get("_id")?,
+            manga_id: r.get("manga_id")?,
+            chapter_id: r.get("chapter_id")?,
+            locator: r.get("locator")?,
+            label: r.get("label")?,
+            excerpt: r.get("excerpt")?,
+            created_at: r.get("created_at")?,
+            modified_at: r.get("modified_at")?,
+            deleted_at: r.get("deleted_at")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EbookAnnotation {
+    pub id: i64,
+    pub sync_uuid: String,
+    pub manga_id: i64,
+    pub chapter_id: i64,
+    pub locator_start: String,
+    pub locator_end: String,
+    pub selected_text: String,
+    pub note: String,
+    pub color: String,
+    pub created_at: i64,
+    pub modified_at: i64,
+    pub deleted_at: Option<i64>,
+}
+
+impl EbookAnnotation {
+    pub fn from_row(r: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: r.get("_id")?,
+            sync_uuid: r.get("sync_uuid")?,
+            manga_id: r.get("manga_id")?,
+            chapter_id: r.get("chapter_id")?,
+            locator_start: r.get("locator_start")?,
+            locator_end: r.get("locator_end")?,
+            selected_text: r.get("selected_text")?,
+            note: r.get("note")?,
+            color: r.get("color")?,
+            created_at: r.get("created_at")?,
+            modified_at: r.get("modified_at")?,
+            deleted_at: r.get("deleted_at")?,
+        })
+    }
 }

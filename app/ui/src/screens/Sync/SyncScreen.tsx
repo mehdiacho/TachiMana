@@ -10,6 +10,7 @@ import type { CmdError } from "../../gen/CmdError";
 import type { PeerDto } from "../../gen/PeerDto";
 import { useAction } from "../../hooks/useAction";
 import { cleanCode, isCode, parsePort, reportLine, spacedCode, splitAddress } from "../../lib/sync";
+import o from "../../components/OneUi9.module.css";
 import l from "../Library/Library.module.css";
 import st from "../Settings/Settings.module.css";
 import { KeepChoice, LinkedDevices, type Keep } from "./LinkedDevices";
@@ -59,7 +60,9 @@ function NearbyPeerCard({
   return (
     <div className={s.card} role="listitem">
       <div className={st.row} style={{ padding: 0 }}>
-        <Smartphone size={20} className={st.rowIcon} />
+        <span className={o.iconBadge}>
+          <Smartphone size={20} className={st.rowIcon} />
+        </span>
         <div className={st.rowText}>
           <span className={st.rowTitle}>{peer.name}</span>
           <span className={st.rowDesc}>
@@ -129,7 +132,9 @@ function NearbyPeerCard({
 function LegacyPeerRow({ peer, canPull, pulling, onPull }: { peer: PeerDto; canPull: boolean; pulling: boolean; onPull: () => void }) {
   return (
     <div className={st.row} role="listitem">
-      <Laptop size={20} className={st.rowIcon} />
+      <span className={o.iconBadge}>
+        <Laptop size={20} className={st.rowIcon} />
+      </span>
       <div className={st.rowText}>
         <span className={st.rowTitle}>{peer.name}</span>
         <span className={st.rowDesc}>
@@ -264,16 +269,20 @@ export function SyncScreen() {
         <PredictiveInsightsCard />
 
         <div className={st.section}>Backup &amp; Restore</div>
-        <RestoreBackup disabled={backupBusy !== null || busy} />
-        <div className={st.row}>
-          <Save size={20} className={st.rowIcon} />
-          <div className={st.rowText}>
-            <span className={st.rowTitle}>Export Mihon backup</span>
-            <span className={st.rowDesc}>Save a .tachibk file with your library, reading progress, categories, and trackers.</span>
+        <div className={o.group}>
+          <RestoreBackup disabled={backupBusy !== null || busy} />
+          <div className={st.row}>
+            <span className={o.iconBadge}>
+              <Save size={20} className={st.rowIcon} />
+            </span>
+            <div className={st.rowText}>
+              <span className={st.rowTitle}>Export Mihon backup</span>
+              <span className={st.rowDesc}>Save a .tachibk file with your library, reading progress, categories, and trackers.</span>
+            </div>
+            <OutlinedButton onClick={() => void save()} busy={backupBusy !== null}>
+              {backupBusy === "export" ? "Saving…" : "Export…"}
+            </OutlinedButton>
           </div>
-          <OutlinedButton onClick={() => void save()} busy={backupBusy !== null}>
-            {backupBusy === "export" ? "Saving…" : "Export…"}
-          </OutlinedButton>
         </div>
         {backupNote && (
           <div className={backupNote.ok ? st.ok : l.error} role={backupNote.ok ? "status" : "alert"}>
@@ -302,7 +311,9 @@ export function SyncScreen() {
               </div>
               {d.port !== null && (
                 <div className={s.addresses}>
-                  <Wifi size={16} className={st.rowIcon} />
+                  <span className={o.iconBadge}>
+                    <Wifi size={16} className={st.rowIcon} />
+                  </span>
                   <span className={st.rowDesc}>
                     Port {d.port}
                     {d.addresses.length > 0 && <> · {d.addresses.map((a) => `${a}:${d.port}`).join(" · ")}</>}

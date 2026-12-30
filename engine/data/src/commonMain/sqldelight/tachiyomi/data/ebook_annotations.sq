@@ -1,0 +1,77 @@
+CREATE TABLE ebook_annotations(
+    _id INTEGER NOT NULL PRIMARY KEY,
+    sync_uuid TEXT NOT NULL UNIQUE,
+    manga_id INTEGER NOT NULL,
+    chapter_id INTEGER NOT NULL,
+    locator_start TEXT NOT NULL,
+    locator_end TEXT NOT NULL,
+    selected_text TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    color TEXT NOT NULL DEFAULT 'yellow',
+    created_at INTEGER NOT NULL,
+    modified_at INTEGER NOT NULL,
+    deleted_at INTEGER,
+    FOREIGN KEY(manga_id) REFERENCES mangas (_id)
+    ON DELETE CASCADE,
+    FOREIGN KEY(chapter_id) REFERENCES chapters (_id)
+    ON DELETE CASCADE
+);
+
+CREATE INDEX ebook_annotations_manga_id_index ON ebook_annotations(manga_id);
+CREATE INDEX ebook_annotations_chapter_id_index ON ebook_annotations(chapter_id);
+
+findByMangaId:
+SELECT *
+FROM ebook_annotations
+WHERE manga_id = :mangaId AND deleted_at IS NULL
+ORDER BY created_at DESC;
+
+findAllByMangaIdIncludingDeleted:
+SELECT *
+FROM ebook_annotations
+WHERE manga_id = :mangaId
+ORDER BY created_at DESC;
+
+findByChapterId:
+SELECT *
+FROM ebook_annotations
+WHERE chapter_id = :chapterId AND deleted_at IS NULL
+ORDER BY created_at DESC;
+
+findAllByChapterIdIncludingDeleted:
+SELECT *
+FROM ebook_annotations
+WHERE chapter_id = :chapterId
+ORDER BY created_at DESC;
+
+findBySyncUuid:
+SELECT *
+FROM ebook_annotations
+WHERE sync_uuid = :syncUuid;
+
+upsert:
+INSERT INTO ebook_annotations (sync_uuid, manga_id, chapter_id, locator_start, locator_end, selected_text, note, color, created_at, modified_at, deleted_at)
+VALUES (:syncUuid, :mangaId, :chapterId, :locatorStart, :locatorEnd, :selectedText, :note, :color, :createdAt, :modifiedAt, :deletedAt)
+ON CONFLICT(sync_uuid) DO UPDATE SET
+    locator_start = excluded.locator_start,
+    locator_end = excluded.locator_end,
+    selected_text = excluded.selected_text,
+    note = excluded.note,
+    color = excluded.color,
+    modified_at = excluded.modified_at,
+    deleted_at = excluded.deleted_at
+WHERE excluded.modified_at >= ebook_annotations.modified_at;
+
+updateNoteAndColor:
+UPDATE ebook_annotations
+SET note = :note, color = :color, modified_at = :modifiedAt
+WHERE sync_uuid = :syncUuid;
+
+softDeleteBySyncUuid:
+UPDATE ebook_annotations
+SET deleted_at = :deletedAt, modified_at = :deletedAt
+WHERE sync_uuid = :syncUuid;
+
+deleteById:
+DELETE FROM ebook_annotations
+WHERE _id = :id;

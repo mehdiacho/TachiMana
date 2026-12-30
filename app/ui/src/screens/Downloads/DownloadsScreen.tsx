@@ -152,6 +152,7 @@ function OnDisk({ onError }: { onError: (m: string | null) => void }) {
               </button>
             );
           })()}
+          <div className={s.cardList}>
           {items.map((d) => {
             const known = d.mangaId !== null && d.chapterId !== null;
             const key = `${d.mangaId}:${d.chapterId}:${d.chapterName}`;
@@ -184,6 +185,7 @@ function OnDisk({ onError }: { onError: (m: string | null) => void }) {
               </div>
             );
           })}
+          </div>
         </div>
       ))}
     </div>
@@ -235,7 +237,7 @@ export function DownloadsScreen() {
         ) : jobs.length === 0 ? (
           <EmptyState icon={ArrowDownToLine} title="Nothing downloading" detail="Download chapters from a manga's chapter list to read them offline." />
         ) : (
-          <div role="list" aria-label="Download queue">
+          <div role="list" aria-label="Download queue" className={s.cardList}>
             {jobs.map((j) => (
               <JobRow key={j.id} job={j} onDismiss={() => run(api.downloadDismiss(j.id))} />
             ))}
@@ -259,7 +261,7 @@ export function DownloadsScreen() {
                 </TextButton>
               )}
             </div>
-            <div role="list" aria-label="Uploads to the NAS">
+            <div role="list" aria-label="Uploads to the NAS" className={s.cardList}>
               {uploads.map((u) => (
                 <UploadRow key={u.id} job={u} onDismiss={() => run(api.nasUploadDismiss(u.id))} />
               ))}

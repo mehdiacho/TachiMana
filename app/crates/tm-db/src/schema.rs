@@ -34,6 +34,8 @@ pub(crate) const CREATE_FILES: &[(&str, &str)] = &[
     sq!("data", "extension_repos.sq"),
     sq!("data", "saved_search.sq"),
     sq!("data", "backup_passthrough.sq"),
+    sq!("data", "ebook_bookmarks.sq"),
+    sq!("data", "ebook_annotations.sq"),
     sq!("view", "scanlators_view.sq"),
     sq!("view", "library_view.sq"),
 ];
@@ -69,6 +71,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     sq!("migrations", "27.sqm"),
     sq!("migrations", "28.sqm"),
     sq!("migrations", "29.sqm"),
+    sq!("migrations", "30.sqm"),
 ];
 
 /// `Database.Schema.version`: one more than the highest migration file.
@@ -185,12 +188,14 @@ mod tests {
             "TABLE manga_sync(",
             "TABLE extension_repos",
             "TABLE backup_passthrough(",
+            "TABLE ebook_bookmarks(",
+            "TABLE ebook_annotations(",
             "VIEW library_view",
             "VIEW scanlators_view",
         ] {
             assert!(all.contains(name), "missing {name}");
         }
         assert!(!all.contains(" AS Boolean"));
-        assert_eq!(SCHEMA_VERSION, 30);
+        assert_eq!(SCHEMA_VERSION, 31);
     }
 }
