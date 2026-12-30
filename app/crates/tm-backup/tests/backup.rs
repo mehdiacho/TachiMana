@@ -232,6 +232,7 @@ fn mihon_backup() -> Backup {
             order: 0,
             id: 11,
             flags: 0,
+            media_type: 0,
         }],
         backup_sources: vec![BackupSource {
             name: "Some Source".into(),

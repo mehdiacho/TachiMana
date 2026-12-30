@@ -72,6 +72,7 @@ pub(crate) const MIGRATIONS: &[(&str, &str)] = &[
     sq!("migrations", "28.sqm"),
     sq!("migrations", "29.sqm"),
     sq!("migrations", "30.sqm"),
+    sq!("migrations", "31.sqm"),
 ];
 
 /// `Database.Schema.version`: one more than the highest migration file.
@@ -196,6 +197,6 @@ mod tests {
             assert!(all.contains(name), "missing {name}");
         }
         assert!(!all.contains(" AS Boolean"));
-        assert_eq!(SCHEMA_VERSION, 31);
+        assert_eq!(SCHEMA_VERSION, 32);
     }
 }

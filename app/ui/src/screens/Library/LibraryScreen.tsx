@@ -1,10 +1,12 @@
 // Library (spec §3.1; behaviour from ui/library/LibraryScreen.kt): master list or grid with
 // search, category chips, sort and filters; detail with info and chapters.
 import * as Menu from "@radix-ui/react-dropdown-menu";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import {
   ArrowDownWideNarrow,
   ArrowUpNarrowWide,
   BookOpen,
+  BookPlus,
   Check,
   CloudDownload,
   ChevronLeft,
@@ -112,6 +114,7 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
   const [editor, setEditor] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [importingBooks, setImportingBooks] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const screenRef = useRef<HTMLDivElement>(null);
   const [detailRef, detailW] = useWidth();
@@ -150,24 +153,30 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
   const pickedEntries = useMemo(() => (lib.data ?? []).filter((e) => picked.has(e.manga.id)), [lib.data, picked]);
   const mediaTotals = useMemo(() => mediaCounts(lib.data ?? []), [lib.data]);
   const mediaEntries = useMemo(() => filterByMedia(lib.data ?? [], mediaFilter), [lib.data, mediaFilter]);
+  const scopedCats = useMemo(() => {
+    const all = cats.data ?? [];
+    if (mediaFilter === "BOOKS") return all.filter((c) => (c.mediaType ?? 0) === 1);
+    if (mediaFilter === "MANGA") return all.filter((c) => (c.mediaType ?? 0) === 0);
+    return all;
+  }, [cats.data, mediaFilter]);
   const counts = useMemo(() => categoryCounts(lib.data ?? [], mediaFilter), [lib.data, mediaFilter]);
   const searching = query.trim() !== "";
   const sections = useMemo(
-    () => (grouped ? librarySections(lib.data ?? [], cats.data ?? [], view) : null),
-    [grouped, lib.data, cats.data, mediaFilter, view.query, view.sort, view.descending, view.unreadOnly, view.downloadedOnly, genres], // eslint-disable-line react-hooks/exhaustive-deps
+    () => (grouped ? librarySections(lib.data ?? [], scopedCats, view) : null),
+    [grouped, lib.data, scopedCats, mediaFilter, view.query, view.sort, view.descending, view.unreadOnly, view.downloadedOnly, genres], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const choices = useMemo<CategoryChoice[]>(() => {
     const list: CategoryChoice[] = [{ id: null, name: "All", count: counts.get(null) ?? 0 }];
-    for (const c of cats.data ?? []) list.push({ id: c.id, name: c.name, count: counts.get(c.id) ?? 0 });
-    if ((counts.get(UNCATEGORIZED) ?? 0) > 0 && (cats.data ?? []).length > 0)
+    for (const c of scopedCats) list.push({ id: c.id, name: c.name, count: counts.get(c.id) ?? 0 });
+    if ((counts.get(UNCATEGORIZED) ?? 0) > 0 && scopedCats.length > 0)
       list.push({ id: UNCATEGORIZED, name: "Uncategorised", count: counts.get(UNCATEGORIZED) ?? 0 });
     return list;
-  }, [cats.data, counts]);
+  }, [scopedCats, counts]);
 
-  // A deleted category must not leave the list filtered by a ghost.
+  // A deleted or out-of-scope category must not leave the list filtered by a ghost.
   useEffect(() => {
-    if (categoryId !== null && categoryId !== UNCATEGORIZED && cats.data && !cats.data.some((c) => c.id === categoryId)) setCategoryId(null);
-  }, [cats.data, categoryId]);
+    if (categoryId !== null && categoryId !== UNCATEGORIZED && cats.data && !scopedCats.some((c) => c.id === categoryId)) setCategoryId(null);
+  }, [cats.data, scopedCats, categoryId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -218,6 +227,64 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
     }
   };
 
+  const importBooks = async () => {
+    setImportingBooks(true);
+    try {
+      const r = await api.importBooks();
+      if (r) {
+        if (mediaFilter === "MANGA") save.mutate({ libraryMediaFilter: "BOOKS" });
+        setToast(
+          r.mangaAdded > 0
+            ? `Imported ${r.mangaAdded} ${r.mangaAdded === 1 ? "book" : "books"} into Books.`
+            : "Books folder updated.",
+        );
+      }
+    } catch (e) {
+      setToast((e as CmdError).message);
+    } finally {
+      setImportingBooks(false);
+      invalidate();
+    }
+  };
+
+  // Drag-and-drop ebook files directly onto the Library window.
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+    try {
+      void getCurrentWebview()
+        .onDragDropEvent((event) => {
+          if (event.payload.type !== "drop") return;
+          const paths = event.payload.paths;
+          if (!paths || paths.length === 0) return;
+          const bookPaths = paths.filter((p) => /\.(epub|pdf|fb2|fb2\.zip|mobi|azw3|txt)$/i.test(p));
+          if (bookPaths.length === 0) return;
+          setImportingBooks(true);
+          api
+            .importBookPaths(bookPaths)
+            .then((r) => {
+              setToast(
+                r.mangaAdded > 0
+                  ? `Imported ${r.mangaAdded} ${r.mangaAdded === 1 ? "book" : "books"}.`
+                  : "Dropped books rescanned.",
+              );
+            })
+            .catch((e) => setToast((e as CmdError).message))
+            .finally(() => {
+              setImportingBooks(false);
+              invalidate();
+            });
+        })
+        .then((fn) => {
+          unlisten = fn;
+        });
+    } catch {
+      // Running in non-Tauri preview/test environment
+    }
+    return () => {
+      unlisten?.();
+    };
+  }, [invalidate]);
+
   const compact = cls === "COMPACT";
   const showMaster = !compact || selected === null;
   const showDetail = !compact || selected !== null;
@@ -241,8 +308,26 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
         title="Your library is empty"
         detail={`Put manga folders or CBZ files in ${info.data?.localDir ?? "the local folder"}, then rescan.`}
         action={
-          <Chip onClick={() => void rescan()} disabled={scanning} aria-busy={scanning || undefined}>
-            {scanning ? <Spinner size={15} /> : <RefreshCw size={15} />} {scanning ? "Scanning…" : "Rescan local folder"}
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }}>
+            <Chip onClick={() => void importBooks()} disabled={importingBooks} aria-busy={importingBooks || undefined}>
+              {importingBooks ? <Spinner size={15} /> : <BookPlus size={15} />} {importingBooks ? "Importing…" : "Import books…"}
+            </Chip>
+            <Chip onClick={() => void rescan()} disabled={scanning} aria-busy={scanning || undefined}>
+              {scanning ? <Spinner size={15} /> : <RefreshCw size={15} />} {scanning ? "Scanning…" : "Rescan local folder"}
+            </Chip>
+          </div>
+        }
+      />
+    );
+  else if (shown === 0 && mediaFilter === "BOOKS" && !searching && categoryId === null && !view.unreadOnly && !view.downloadedOnly && genres.length === 0)
+    body = (
+      <EmptyState
+        icon={BookOpen}
+        title="No books yet"
+        detail="Import EPUB, PDF, FB2, MOBI, AZW3, or TXT files — or drag & drop them onto this window."
+        action={
+          <Chip onClick={() => void importBooks()} disabled={importingBooks} aria-busy={importingBooks || undefined}>
+            {importingBooks ? <Spinner size={15} /> : <BookPlus size={15} />} {importingBooks ? "Importing…" : "Import books…"}
           </Chip>
         }
       />
@@ -337,6 +422,13 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
                 onClick={() => void startUpdate().then((m) => m && setToast(m))}
               />
             )}
+            <IconButton
+              icon={BookPlus}
+              label={importingBooks ? "Importing books…" : "Import books (EPUB, PDF, MOBI, FB2, TXT)"}
+              size={18}
+              onClick={() => void importBooks()}
+              busy={importingBooks}
+            />
             <IconButton icon={RefreshCw} label={scanning ? "Scanning the local folder…" : "Rescan local folder"} size={18} onClick={() => void rescan()} busy={scanning} />
           </div>
           )}
@@ -395,7 +487,7 @@ export function LibraryScreen({ cls }: { cls: WidthClass }) {
           )}
         </section>
       )}
-      <CategoryEditor open={editor} onOpenChange={setEditor} />
+      <CategoryEditor open={editor} onOpenChange={setEditor} initialMediaType={mediaFilter === "BOOKS" ? 1 : 0} />
       {toast && (
         <div className={s.toast} role="status">
           {toast}

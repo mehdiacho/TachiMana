@@ -133,6 +133,7 @@ fn export_in(c: &Connection, source_names: &HashMap<i64, String>) -> Result<Back
             order: k.sort,
             id: k.id,
             flags: k.flags,
+            media_type: k.media_type,
         })
         .collect();
 
@@ -485,7 +486,13 @@ fn import_categories(
         }
         c.execute(
             q("categories", "insert")?,
-            named_params! {":name": name, ":sort": next_sort, ":flags": bc.flags, ":mangaOrder": ""},
+            named_params! {
+                ":name": name,
+                ":sort": next_sort,
+                ":flags": bc.flags,
+                ":mangaOrder": "",
+                ":mediaType": bc.media_type
+            },
         )?;
         let id = c.last_insert_rowid();
         by_name.insert(
@@ -496,6 +503,7 @@ fn import_categories(
                 sort: next_sort,
                 flags: bc.flags,
                 manga_order: String::new(),
+                media_type: bc.media_type,
             },
         );
         next_sort = next_sort.saturating_add(1);
